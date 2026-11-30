@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## Unreleased
+
+- `setAttrs({ width, height })` and `size({ width, height })` resize each layer canvas of a stage once instead of twice: `node.size()` is now one update batch, as `node.position()` is. The layers are drawn in a microtask instead of synchronously, so the draw includes children updated in the same task (react-konva updates them after the size), and it still runs before the next paint, even when the resize is made in a `requestAnimationFrame` callback. The hit canvas is resized and its hit graph drawn at the next hit test or `draw()`, so `layer.getHitCanvas()` shows the old hit graph until then
+- Inside `Konva.beginUpdateBatch()`, a stage resize is applied when the batch finishes
+- `layer.draw()`, `stage.draw()` and the draw after a stage resize replace a pending `batchDraw()` of the layers they draw, so a change followed by `draw()` no longer draws the layer again on the next frame
+- `Konva.Animation` and `Konva.Tween` draw the state of a frame in that frame. Before, the canvas showed the state of the previous frame, one frame behind HTML updated in the animation function
+- An animation function or a frame callback (such as a `batchDraw()` draw) that throws no longer stops the other animations and tweens or the drawing of other layers. The error is still reported as uncaught
+
 ## 10.11.0 (2026-11-23)
 
 - Added `fillRadialGradientScale` (`fillRadialGradientScaleX`, `fillRadialGradientScaleY`): scales a radial gradient fill about its end point, so it can be an ellipse, as in CSS `radial-gradient(ellipse …)`. A scale of 0 paints the last color stop. It applies to shapes that fill a path, including custom shapes that call `context.fillShape()`. `Text` and `TextPath` ignore it. Thanks [@nikigan](https://github.com/nikigan)

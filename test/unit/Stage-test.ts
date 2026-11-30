@@ -18,6 +18,7 @@ import {
   createCanvasAndContext,
   collectCanvasAllocations,
   countCalls,
+  nextFrame,
 } from './test-utils.ts';
 
 describe('Stage', function () {
@@ -265,6 +266,136 @@ describe('Stage', function () {
     assert.equal(
       layer.getCanvas()._canvas.height,
       155 * layer.getCanvas().getPixelRatio()
+    );
+  });
+
+  const alphaAt = (layer, x: number, y: number) => {
+    const ratio = layer.getCanvas().getPixelRatio();
+    return layer.getContext().getImageData(x * ratio, y * ratio, 1, 1).data[3];
+  };
+
+  // react-konva sets the size of a Stage, then commits its children in the
+  // same task
+  it('a resize reallocates each scene canvas once and draws it once, with the children update', async function () {
+    var stage = addStage({ width: 100, height: 100 });
+    var layers = [new Konva.Layer(), new Konva.Layer()];
+    var rects = layers.map((layer) => {
+      var rect = new Konva.Rect({ width: 20, height: 20, fill: 'red' });
+      layer.add(rect);
+      stage.add(layer);
+      return rect;
+    });
+    var sizeEvents = 0;
+    stage.on('widthChange heightChange', () => sizeEvents++);
+    await nextFrame();
+    var draws = 0;
+    layers.forEach((layer) => layer.on('draw', () => draws++));
+
+    var allocations = collectCanvasAllocations(() => {
+      stage.setAttrs({ width: 200, height: 150 });
+      rects.forEach((rect) => rect.x(150));
+    });
+    assert.equal(sizeEvents, 2, 'widthChange and heightChange fire');
+    assert.deepEqual(
+      allocations.map(({ canvas }) => canvas),
+      layers.map((layer) => layer.getCanvas()),
+      'each scene canvas is reallocated once, the hit canvases are not'
+    );
+    assert.equal(draws, 0, 'nothing is drawn before the children update');
+
+    await Promise.resolve();
+    assert.equal(draws, 2, 'each layer is drawn before the next paint');
+    assert.equal(alphaAt(layers[0], 160, 10), 255, 'with the children update');
+
+    await nextFrame();
+    assert.equal(draws, 2, 'and not again on the next frame');
+    assert.deepEqual(
+      layers.map((layer) => layer.getHitCanvas().width),
+      [100, 100],
+      'the hit graph waits for a hit test'
+    );
+  });
+
+  it('a resize in a requestAnimationFrame callback is drawn before that frame is painted', function (done) {
+    if (isNode) {
+      return done();
+    }
+    var stage = addStage({ width: 100, height: 100 });
+    var layer = new Konva.Layer();
+    layer.add(new Konva.Rect({ width: 300, height: 300, fill: 'red' }));
+    stage.add(layer);
+    requestAnimationFrame(() => stage.size({ width: 200, height: 200 }));
+    // the same frame, after the microtasks of the callback above
+    requestAnimationFrame(() => {
+      assert.equal(alphaAt(layer, 150, 150), 255);
+      done();
+    });
+  });
+
+  it('size() reallocates each scene canvas once', function () {
+    var stage = addStage({ width: 100, height: 100 });
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var allocations = collectCanvasAllocations(() =>
+      stage.size({ width: 200, height: 150 })
+    );
+    assert.deepEqual(
+      allocations.map(({ canvas }) => canvas),
+      [layer.getCanvas()]
+    );
+  });
+
+  it('hit testing right after a resize sees the new size and the children update', async function () {
+    var stage = addStage({ width: 100, height: 100 });
+    var layer = new Konva.Layer();
+    var rect = new Konva.Rect({
+      x: 150,
+      y: 10,
+      width: 20,
+      height: 20,
+      fill: 'red',
+    });
+    layer.add(rect);
+    stage.add(layer);
+
+    stage.size({ width: 200, height: 100 });
+    assert.equal(stage.getIntersection({ x: 160, y: 20 }), rect);
+    rect.x(120);
+    await Promise.resolve();
+    assert.equal(stage.getIntersection({ x: 125, y: 20 }), rect);
+  });
+
+  it('a resize draws before the next paint with autoDraw disabled', async function () {
+    var stage = addStage({ width: 100, height: 100 });
+    var layer = new Konva.Layer();
+    layer.add(new Konva.Rect({ width: 300, height: 300, fill: 'red' }));
+    stage.add(layer);
+    const autoDraw = Konva.autoDrawEnabled;
+    Konva.autoDrawEnabled = false;
+    try {
+      stage.size({ width: 200, height: 200 });
+      await Promise.resolve();
+      assert.equal(alphaAt(layer, 150, 150), 255);
+    } finally {
+      Konva.autoDrawEnabled = autoDraw;
+    }
+  });
+
+  it('resizes every stage changed in one update batch', function () {
+    var stages = [addStage(), addStage()];
+    var layers = stages.map((stage) => {
+      var layer = new Konva.Layer();
+      stage.add(layer);
+      return layer;
+    });
+    var finish = Konva.beginUpdateBatch();
+    stages[0].size({ width: 50, height: 60 });
+    stages[1].size({ width: 70, height: 80 });
+    finish();
+    const ratio = layers[0].getCanvas().getPixelRatio();
+    assert.deepEqual(
+      layers.map((layer) => layer.getCanvas()._canvas.width),
+      [50 * ratio, 70 * ratio]
     );
   });
 

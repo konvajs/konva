@@ -1,6 +1,6 @@
 import { assert } from 'chai';
 
-import { addStage, Konva } from './test-utils.ts';
+import { addStage, Konva, nextFrame } from './test-utils.ts';
 import type { Transformer } from '../../src/shapes/Transformer.ts';
 
 function countAnchorWrites(tr: Transformer, mutate: () => void) {
@@ -452,15 +452,11 @@ describe('Transformer unchanged selection geometry', function () {
       const tr = new Konva.Transformer({ nodes: [outer, inner] });
       layer.add(tr);
       // Let any setup draw finish before measuring the selected-node change.
-      await new Promise<void>((resolve) =>
-        Konva.Util.requestAnimFrame(resolve)
-      );
+      await nextFrame();
       let draws = 0;
       layer.on('draw', () => draws++);
       inner.width(15);
-      await new Promise<void>((resolve) =>
-        Konva.Util.requestAnimFrame(resolve)
-      );
+      await nextFrame();
       assert.equal(draws, 1);
       assert.equal(tr.findOne('.top-right')!.x(), 100);
     } finally {

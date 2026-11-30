@@ -169,6 +169,42 @@ export function collectCanvasAllocations(fn: () => void) {
   return allocations.filter(({ width }) => width > 0);
 }
 
+// resolves after the batchDraw() requests made before the call are drawn, as
+// it joins their frame queue
+export const nextFrame = () =>
+  new Promise<void>((resolve) => Konva.Util.requestAnimFrame(resolve));
+
+// collects the errors reported as uncaught, which would fail the test
+export function collectUncaughtErrors() {
+  const errors: unknown[] = [];
+  if (isNode) {
+    // through globalThis, so the browser build does not bundle a polyfill
+    const nodeProcess = globalThis.process;
+    const listeners = nodeProcess.listeners('uncaughtException');
+    const listener = (error: unknown) => errors.push(error);
+    nodeProcess.removeAllListeners('uncaughtException');
+    nodeProcess.on('uncaughtException', listener);
+    return {
+      errors,
+      stop() {
+        nodeProcess.removeListener('uncaughtException', listener);
+        listeners.forEach((l) => nodeProcess.on('uncaughtException', l));
+      },
+    };
+  }
+  const onerror = window.onerror;
+  window.onerror = (message, source, line, column, error) => {
+    errors.push(error);
+    return true;
+  };
+  return {
+    errors,
+    stop() {
+      window.onerror = onerror;
+    },
+  };
+}
+
 // runs fn and returns how many times obj[method] was called meanwhile
 export function countCalls(obj: any, method: string, fn: () => void) {
   const original = obj[method];

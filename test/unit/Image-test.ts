@@ -8,6 +8,7 @@ import {
   isNode,
   isBrowser,
   createCanvasAndContext,
+  nextFrame,
 } from './test-utils.ts';
 
 describe('Image', function () {
@@ -429,8 +430,6 @@ describe('Image', function () {
     layer.add(image);
     const previous = Konva.autoDrawEnabled;
     Konva.autoDrawEnabled = true;
-    const nextFrame = () =>
-      new Promise<void>((resolve) => Konva.Util.requestAnimFrame(resolve));
     let draws = 0;
     try {
       await nextFrame();
@@ -540,8 +539,6 @@ describe('Video image', function () {
     layer.add(image);
     const previous = Konva.autoDrawEnabled;
     Konva.autoDrawEnabled = true;
-    const nextFrame = () =>
-      new Promise<void>((resolve) => Konva.Util.requestAnimFrame(resolve));
     let draws = 0;
     try {
       await nextFrame();

@@ -10,6 +10,8 @@ import {
   loadImage,
   isNode,
   countCalls,
+  nextFrame,
+  collectUncaughtErrors,
 } from './test-utils.ts';
 
 describe('Layer', function () {
@@ -543,6 +545,59 @@ describe('Layer', function () {
       }
     });
     layer.batchDraw();
+  });
+
+  it('draw() of the layer or the stage serves a pending batchDraw()', async function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var rect = new Konva.Rect({ width: 10, height: 10, fill: 'red' });
+    layer.add(rect);
+    stage.add(layer);
+    await nextFrame();
+    let draws = 0;
+    layer.on('draw', () => draws++);
+
+    rect.x(10);
+    layer.draw();
+    await nextFrame();
+    assert.equal(draws, 1, 'the change is drawn once');
+
+    rect.x(20);
+    await nextFrame();
+    assert.equal(draws, 2, 'a later change is drawn');
+
+    rect.x(30);
+    stage.draw();
+    await nextFrame();
+    assert.equal(draws, 3, 'stage.draw() serves it too');
+  });
+
+  it('a batchDraw() draw that throws does not stop the draws of other layers', async function () {
+    var stage = addStage();
+    var failing = new Konva.Layer();
+    var other = new Konva.Layer();
+    stage.add(failing, other);
+    failing.on('draw', () => {
+      throw new Error('draw failed');
+    });
+    var otherDraws = 0;
+    other.on('draw', () => otherDraws++);
+    var uncaught = collectUncaughtErrors();
+    try {
+      failing.batchDraw();
+      other.batchDraw();
+      await nextFrame();
+      assert.equal(otherDraws, 1, 'the other layer draws');
+      assert.deepEqual(
+        uncaught.errors.map((error: any) => error.message),
+        ['draw failed'],
+        'the error is reported'
+      );
+    } finally {
+      // a later draw, as the stage is destroyed, must not throw in another test
+      failing.off('draw');
+      uncaught.stop();
+    }
   });
 
   it('getIntersection() tests the pixel under the pointer', function () {

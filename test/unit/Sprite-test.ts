@@ -1,6 +1,6 @@
 import { assert } from 'chai';
 
-import { addStage, Konva, loadImage } from './test-utils.ts';
+import { addStage, Konva, loadImage, nextFrame } from './test-utils.ts';
 
 describe('Sprite', function () {
   // ======================================================
@@ -65,9 +65,7 @@ describe('Sprite', function () {
       Konva.autoDrawEnabled = false;
       const advanceDrawing = async () => {
         for (let i = 0; i < 3; i++) {
-          await new Promise<void>((resolve) =>
-            Konva.Util.requestAnimFrame(resolve)
-          );
+          await nextFrame();
         }
       };
       try {
@@ -175,7 +173,7 @@ describe('Sprite', function () {
       frameIndex: 1,
       frameRate: 100,
     });
-    const nextFrame = () =>
+    const nextSpriteFrame = () =>
       new Promise<void>((resolve) => {
         sprite.on('frameIndexChange.test', () => {
           sprite.off('frameIndexChange.test');
@@ -185,14 +183,14 @@ describe('Sprite', function () {
     try {
       sprite.frameRate(50);
       assert.isFalse(sprite.isRunning());
-      const started = nextFrame();
+      const started = nextSpriteFrame();
       sprite.start();
       await started;
       assert.equal(sprite.frameIndex(), 2);
       sprite.frameRate(100);
       assert.isTrue(sprite.isRunning());
       assert.equal(sprite.frameIndex(), 2);
-      await nextFrame();
+      await nextSpriteFrame();
       assert.equal(sprite.frameIndex(), 3);
       sprite.stop();
       sprite.frameRate(25);

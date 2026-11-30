@@ -605,12 +605,23 @@ export const Util = {
       animQueues.set(target, queue);
       requestFrame(target, function () {
         animQueues.delete(target);
-        queue!.forEach(function (cb) {
-          cb();
-        });
+        // a callback that throws does not drop the ones after it, which would
+        // wait for a frame that never comes
+        queue!.forEach((cb) => Util._callReportingError(cb));
       });
     }
     queue.push(callback);
+  },
+  // calls fn and returns its result. An error it throws is rethrown in a
+  // microtask, so it is still reported as uncaught, but the caller goes on
+  _callReportingError(fn: Function) {
+    try {
+      return fn();
+    } catch (e) {
+      queueMicrotask(() => {
+        throw e;
+      });
+    }
   },
   createCanvasElement() {
     ensureBrowser();

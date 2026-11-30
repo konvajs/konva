@@ -6,6 +6,7 @@ import {
   compareCanvasEdges,
   isNode,
   Konva,
+  nextFrame,
 } from './test-utils.ts';
 import { assert } from 'chai';
 
@@ -1367,8 +1368,6 @@ describe('Isolated groups', function () {
     group.add(new Konva.Image({ image, x: 10, y: 10 }));
     layer.add(group);
     stage.add(layer);
-    const nextFrame = () =>
-      new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     await nextFrame();
     await nextFrame();
     assert.equal(pixel(layer.getNativeCanvasElement(), 15, 15)[3], 0);

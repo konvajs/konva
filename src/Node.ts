@@ -2353,9 +2353,12 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       }
     });
   }
+  // one update batch, so a stage resizes its canvases once
   setSize(size) {
-    this.width(size.width);
-    this.height(size.height);
+    Node._updateBatch(() => {
+      this.width(size.width);
+      this.height(size.height);
+    });
     return this;
   }
   getSize() {

@@ -2,6 +2,7 @@ import { Util } from './Util.ts';
 import { Factory } from './Factory.ts';
 import type { ContainerConfig } from './Container.ts';
 import { Container } from './Container.ts';
+import { Node } from './Node.ts';
 import { Konva } from './Global.ts';
 import { SceneCanvas, HitCanvas } from './Canvas.ts';
 import type { GetSet, Vector2d } from './types.ts';
@@ -193,7 +194,12 @@ export class Stage extends Container<Layer, StageConfig> {
     this._buildDOM();
     this._bindContentEvents();
     stages.push(this);
-    this.on('widthChange.konva heightChange.konva', this._resizeDOM);
+    // size() and setAttrs() are one update batch, so the canvases are resized
+    // once, when it ends. Bound, so the batch keeps one callback per stage
+    this._resizeDOM = this._resizeDOM.bind(this);
+    this.on('widthChange.konva heightChange.konva', () =>
+      Node._runAfterUpdateBatch(this._resizeDOM)
+    );
     this.on('visibleChange.konva', this._checkVisibility);
     this.on(
       'clipWidthChange.konva clipHeightChange.konva clipFuncChange.konva',
@@ -426,7 +432,7 @@ export class Stage extends Container<Layer, StageConfig> {
     // set layer dimensions
     this.children.forEach((layer) => {
       layer._setSize({ width, height });
-      layer.draw();
+      layer._drawSceneBeforePaint();
     });
   }
   add(layer: Layer, ...rest) {
@@ -1112,6 +1118,11 @@ export class Stage extends Container<Layer, StageConfig> {
     this.children?.forEach(function (layer) {
       layer.batchDraw();
     });
+    return this;
+  }
+  // each layer draws itself, so the draw serves its pending batchDraw()
+  draw() {
+    this.children.forEach((layer) => layer.draw());
     return this;
   }
 
