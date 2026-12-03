@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## Unreleased
+
+- `Text` word wrap breaks lines at a soft hyphen (U+00AD, `&shy;` in HTML) and at a zero-width space (U+200B), as browsers do. A line that ends at a soft hyphen shows a `-`. Text that already contains these invisible characters, often pasted from web pages or Word, now wraps differently. To hyphenate `Text`, insert soft hyphens with a hyphenation library. Thanks [@theluckystrike](https://github.com/theluckystrike)
+- Fixed the stroke of a `RegularPolygon` with `cornerRadius` drawing spikes at the corners: a triangle at any corner radius, and a polygon with 5 or more sides at large corner radii (the more sides, the smaller the radius). The fill is unchanged. A dashed stroke puts its dashes in other places, because the path is shorter. Thanks [@alphaNumericEntity](https://github.com/alphaNumericEntity)
+- `RegularPolygon` no longer warns for a `cornerRadius` array that does not have exactly 4 values
+
 ## 10.12.0 (2026-11-30)
 
 - `setAttrs({ width, height })` and `size({ width, height })` resize each layer canvas of a stage once instead of twice: `node.size()` is now one update batch, as `node.position()` is. The layers are drawn in a microtask instead of synchronously, so the draw includes children updated in the same task (react-konva updates them after the size), and it still runs before the next paint, even when the resize is made in a `requestAnimationFrame` callback. The hit canvas is resized and its hit graph drawn at the next hit test or `draw()`, so `layer.getHitCanvas()` shows the old hit graph until then
