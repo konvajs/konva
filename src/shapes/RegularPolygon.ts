@@ -49,7 +49,8 @@ export class RegularPolygon extends Shape<RegularPolygonConfig> {
     }
     context.beginPath();
 
-    if (!cornerRadius) {
+    // fewer than three sides make no corners to round
+    if (!cornerRadius || sides < 3) {
       context.moveTo(points[0].x, points[0].y);
       for (let n = 1; n < points.length; n++) {
         context.lineTo(points[n].x, points[n].y);

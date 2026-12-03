@@ -1300,43 +1300,39 @@ export const Util = {
     cornerRadius: number | number[]
   ) {
     radius = Math.abs(radius);
+    // the share of an edge that a corner's arc covers, from the corner: half
+    // an edge at a cornerRadius of radius / 2, where the arcs of neighbouring
+    // corners meet and make the inscribed circle
+    const share = (i: number) => {
+      const value =
+        typeof cornerRadius === 'number'
+          ? cornerRadius
+          : (cornerRadius[i] ?? 0);
+      return Math.min(Math.max(value / radius, 0), 0.5);
+    };
+    // an edge is 2 * radius * sin(π / sides) long and an arc of radius r
+    // touches it r * tan(π / sides) from the corner
+    const arcRadiusPerShare = 2 * radius * Math.cos(Math.PI / sides);
+    // start where the first arc does: at the first corner without rounding,
+    // like the path of a polygon without cornerRadius
+    const first = points[0];
+    const last = points[sides - 1];
+    const s = share(0);
+    context.moveTo(
+      first.x + (last.x - first.x) * s,
+      first.y + (last.y - first.y) * s
+    );
     for (let i = 0; i < sides; i++) {
-      const prev = points[(i - 1 + sides) % sides];
-      const curr = points[i];
       const next = points[(i + 1) % sides];
-      const vec1 = { x: curr.x - prev.x, y: curr.y - prev.y };
-      const vec2 = { x: next.x - curr.x, y: next.y - curr.y };
-      const len1 = Math.hypot(vec1.x, vec1.y);
-      const len2 = Math.hypot(vec2.x, vec2.y);
-      let currCornerRadius;
-      if (typeof cornerRadius === 'number') {
-        currCornerRadius = cornerRadius;
-      } else {
-        currCornerRadius = i < cornerRadius.length ? cornerRadius[i] : 0;
-      }
-      // a negative corner radius would throw in context.arcTo()
-      currCornerRadius = Math.max(currCornerRadius, 0);
-      const maxCornerRadius = radius * Math.cos(Math.PI / sides);
-      // cornerRadius creates perfect circle at 1/2 radius
-      currCornerRadius =
-        maxCornerRadius * Math.min(1, (currCornerRadius / radius) * 2);
-      const normalVec1 = { x: vec1.x / len1, y: vec1.y / len1 };
-      const normalVec2 = { x: vec2.x / len2, y: vec2.y / len2 };
-      const tangentLength = currCornerRadius * Math.tan(Math.PI / sides);
-      const p1 = {
-        x: curr.x - normalVec1.x * tangentLength,
-        y: curr.y - normalVec1.y * tangentLength,
-      };
-      const p2 = {
-        x: curr.x + normalVec2.x * tangentLength,
-        y: curr.y + normalVec2.y * tangentLength,
-      };
-      if (i === 0) {
-        context.moveTo(p1.x, p1.y);
-      } else {
-        context.lineTo(p1.x, p1.y);
-      }
-      context.arcTo(curr.x, curr.y, p2.x, p2.y, currCornerRadius);
+      // arcTo also draws the edge up to the arc, and takes only the direction
+      // to the next corner from its second point
+      context.arcTo(
+        points[i].x,
+        points[i].y,
+        next.x,
+        next.y,
+        share(i) * arcRadiusPerShare
+      );
     }
   },
 };
