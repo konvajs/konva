@@ -46,6 +46,13 @@ export class Image extends Shape<ImageConfig> {
   constructor(attrs?: ImageConfig) {
     super(attrs);
     this._loadListener = () => {
+      // The element supplies any unset dimension. Its previous size is unknown.
+      if (this.attrs.width === undefined) {
+        this._fireChangeEvent('width', undefined, this.width());
+      }
+      if (this.attrs.height === undefined) {
+        this._fireChangeEvent('height', undefined, this.height());
+      }
       this._requestDraw();
     };
 
