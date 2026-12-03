@@ -369,6 +369,30 @@ describe('RegularPolygon', function () {
     compareLayers(layer, layer2, 10);
   });
 
+  it('cornerRadius takes one value per corner without a warning', function () {
+    // validators run only in an unminified build
+    if (!Konva.isUnminified) {
+      return;
+    }
+    var warnings: string[] = [];
+    var oldWarn = Konva.Util.warn;
+    Konva.Util.warn = (message: string) => warnings.push(message);
+    try {
+      var poly = new Konva.RegularPolygon({
+        sides: 5,
+        radius: 50,
+        cornerRadius: [0, 10, 20, 30, 40],
+      });
+      poly.sides(6).cornerRadius([0, 10, 20, 30, 40, 50]);
+      assert.deepEqual(warnings, []);
+      // a value that is neither a number nor an array still warns
+      poly.cornerRadius('10' as any);
+      assert.equal(warnings.length, 1);
+    } finally {
+      Konva.Util.warn = oldWarn;
+    }
+  });
+
   it('a polygon with fewer than three sides draws the same with cornerRadius', function () {
     // a sides slider passes through these values, and a throw in one shape
     // stops the whole layer from drawing

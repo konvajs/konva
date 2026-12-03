@@ -170,5 +170,6 @@ Factory.addGetterSetter(
   RegularPolygon,
   'cornerRadius',
   0,
-  getNumberOrArrayOfNumbersValidator(4)
+  // one value per corner, and the number of corners can change
+  getNumberOrArrayOfNumbersValidator()
 );
