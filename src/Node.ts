@@ -344,9 +344,12 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   // Enabled lazily by Transformer so arbitrary custom shape attrs can invalidate
   // its per-node bounds. Never-selected nodes do not maintain a revision counter.
   _attrsVersion?: number;
+  // True for a node whose bounds can change with no change event on it, and
+  // which then calls _notifySubtreeChange: a container when its descendants
+  // change, an Image when its element loads. Transformer observes only these
+  // nodes, so a selection of plain shapes keeps the ancestor walk off.
+  _notifiesBoundsChange!: boolean;
   // Told about every change below this node (see _notifySubtreeChange).
-  // Transformer observes attached containers here: their bounds come from
-  // descendants, which fire no change events on the container.
   _subtreeObservers?: Set<SubtreeObserver>;
   // Number of registered observers. The ancestor walk is skipped while it is 0.
   static _subtreeObserverCount = 0;
@@ -2539,10 +2542,9 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       Node._subtreeObserverCount--;
     }
   }
-  // Tells the observers of this node and of its ancestors that something below
-  // them changed. A node's own changes reach its observers through its change
-  // events, so a draw request starts at the parent. A container calls this
-  // itself when its child list changes.
+  // Tells the observers of this node and of its ancestors that bounds below
+  // them may have changed with no change event. A node's attr changes reach its
+  // own observers through change events, so a draw request starts at the parent.
   _notifySubtreeChange() {
     if (!Node._subtreeObserverCount) return;
     for (let node: Node | null = this; node; node = node.parent) {
@@ -3054,6 +3056,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
 
 Node.prototype.nodeType = 'Node';
 Node.prototype._attrsAffectingSize = [];
+Node.prototype._notifiesBoundsChange = false;
 
 // attache events listeners once into prototype
 // that way we don't spend too much time on making an new instance

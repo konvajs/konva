@@ -447,6 +447,31 @@ describe('Image', function () {
     }
   });
 
+  it('updates an attached Transformer when the image loads', function () {
+    class Img extends EventTarget {
+      width = 0;
+      height = 0;
+    }
+    const img = new Img();
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const image = new Konva.Image({ image: img as any, sceneFunc() {} });
+    const tr = new Konva.Transformer({ nodes: [image] });
+    layer.add(image, tr);
+
+    img.width = 320;
+    img.height = 180;
+    img.dispatchEvent(new Event('load'));
+
+    assert.deepEqual(tr.size(), { width: 320, height: 180 });
+    layer.draw();
+    assert.deepEqual(tr.findOne('.bottom-right')!.position(), {
+      x: 320,
+      y: 180,
+    });
+  });
+
   it('does not listen on an element that is already loaded', function () {
     class Counting extends EventTarget {
       listeners = 0;

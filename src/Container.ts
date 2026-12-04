@@ -532,6 +532,8 @@ export abstract class Container<
   >;
 }
 
+Container.prototype._notifiesBoundsChange = true;
+
 // add getters setters
 Factory.addComponentsGetterSetter(Container, 'clip', [
   'x',
