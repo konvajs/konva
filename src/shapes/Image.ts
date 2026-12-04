@@ -46,13 +46,9 @@ export class Image extends Shape<ImageConfig> {
   constructor(attrs?: ImageConfig) {
     super(attrs);
     this._loadListener = () => {
-      // The element supplies any unset dimension. Its previous size is unknown.
-      if (this.attrs.width === undefined) {
-        this._fireChangeEvent('width', undefined, this.width());
-      }
-      if (this.attrs.height === undefined) {
-        this._fireChangeEvent('height', undefined, this.height());
-      }
+      // An unset width or height comes from the element, so its load changes
+      // the size with no change event.
+      this._notifySubtreeChange();
       this._requestDraw();
     };
 
@@ -199,6 +195,7 @@ export class Image extends Shape<ImageConfig> {
 
 Image.prototype.className = 'Image';
 Image.prototype._attrsAffectingSize = ['image'];
+Image.prototype._notifiesBoundsChange = true;
 _registerNode(Image, true);
 
 /**

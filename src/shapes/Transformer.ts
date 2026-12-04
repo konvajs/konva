@@ -4,7 +4,7 @@ import { Node } from '../Node.ts';
 import { Shape } from '../Shape.ts';
 import { Rect } from './Rect.ts';
 import { Group } from '../Group.ts';
-import { Container, type ContainerConfig } from '../Container.ts';
+import type { ContainerConfig } from '../Container.ts';
 import { Konva } from '../Global.ts';
 import { getBooleanValidator, getNumberValidator } from '../Validators.ts';
 import { _registerNode } from '../Global.ts';
@@ -499,7 +499,7 @@ export class Transformer extends Group {
         onChange
       );
       node.on(`absoluteTransformChange.${this._getEventNamespace()}`, onChange);
-      if (node instanceof Container) node._addSubtreeObserver(this);
+      if (node._notifiesBoundsChange) node._addSubtreeObserver(this);
       node.on(`destroy.${this._getEventNamespace()}`, () => {
         this._removeNode(node);
       });
@@ -618,10 +618,10 @@ export class Transformer extends Group {
     this._clearCache('transform');
     this._clearSelfAndDescendantCache('absoluteTransform');
   }
-  // Called for every change below an attached container. A burst of child
-  // changes only drops cached values here. The new bounds are measured once,
-  // before the next frame, or earlier if a draw or transform step comes first
-  // (_syncUpdate).
+  // Called when the bounds of an attached node may have changed with no change
+  // event (see Node._notifiesBoundsChange). A burst of changes only drops
+  // cached values here. The new bounds are measured once, before the next
+  // frame, or earlier if a draw or transform step comes first (_syncUpdate).
   _onSubtreeChange(node: Node) {
     if (this._fitting) return;
     // nothing was measured since the last change, so nothing cached is stale
@@ -1495,7 +1495,8 @@ export class Transformer extends Group {
   }
   /**
    * force update of Konva.Transformer.
-   * The transformer follows attribute changes of attached nodes and, for an attached group, any change of its descendants.
+   * The transformer follows attribute changes of attached nodes, any change of an attached group's descendants,
+   * and the load of an attached image's element.
    * Use it after a change that sets no attribute, for example a `Line` points array mutated in place
    * or a custom `getSelfRect()` that depends on outside state.
    * @method

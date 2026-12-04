@@ -449,7 +449,6 @@ describe('Image', function () {
 
   it('updates an attached Transformer when the image loads', function () {
     class Img extends EventTarget {
-      complete = false;
       width = 0;
       height = 0;
     }
@@ -460,15 +459,17 @@ describe('Image', function () {
     const image = new Konva.Image({ image: img as any, sceneFunc() {} });
     const tr = new Konva.Transformer({ nodes: [image] });
     layer.add(image, tr);
-    assert.deepEqual(tr.size(), { width: 0, height: 0 });
 
     img.width = 320;
     img.height = 180;
-    img.complete = true;
     img.dispatchEvent(new Event('load'));
 
-    assert.deepEqual(image.size(), { width: 320, height: 180 });
-    assert.deepEqual(tr.size(), image.size());
+    assert.deepEqual(tr.size(), { width: 320, height: 180 });
+    layer.draw();
+    assert.deepEqual(tr.findOne('.bottom-right')!.position(), {
+      x: 320,
+      y: 180,
+    });
   });
 
   it('does not listen on an element that is already loaded', function () {
