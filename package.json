@@ -1,6 +1,6 @@
 {
   "name": "konva",
-  "version": "10.12.0",
+  "version": "10.13.0",
   "description": "HTML5 2d canvas library for interactive graphics, design editors, whiteboards, and diagrams.",
   "author": "Anton Lavrenov",
   "type": "module",
