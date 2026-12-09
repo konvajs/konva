@@ -1,5 +1,6 @@
 import type { HitCanvas, SceneCanvas } from './Canvas.ts';
 import type { SceneContext } from './Context.ts';
+import { DD } from './DragAndDrop.ts';
 import { Factory } from './Factory.ts';
 import type { GetClientRectConfig, NodeConfig } from './Node.ts';
 import { Node, _parseSelector } from './Node.ts';
@@ -82,6 +83,9 @@ export abstract class Container<
     return this._clearChildren('destroy');
   }
   _clearChildren(dispose: 'remove' | 'destroy') {
+    // the children are detached below before their own remove() runs, so end
+    // their drags here, while they still reach the stage
+    DD._endDragsOf((node) => this.isAncestorOf(node));
     return Node._updateBatch(() => {
       this.children.forEach((child) => {
         // reset parent to prevent many _setChildrenIndices calls
@@ -134,6 +138,8 @@ export abstract class Container<
     return this;
   }
   destroy() {
+    // before the children go, so a dragged container still has them in dragend
+    this._endDrags();
     if (this.hasChildren()) {
       this.destroyChildren();
     }

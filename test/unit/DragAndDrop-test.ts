@@ -430,36 +430,6 @@ describe('DragAndDrop', function () {
     });
   });
 
-  // ======================================================
-  it('removing parent of draggable node should not throw error', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    stage.add(layer);
-    var circle = new Konva.Circle({
-      x: 380,
-      y: stage.height() / 2,
-      radius: 70,
-      strokeWidth: 4,
-      fill: 'red',
-      stroke: 'black',
-      draggable: true,
-    });
-
-    layer.add(circle);
-    simulateMouseMove(stage, {
-      x: stage.width() / 2 + 5,
-      y: stage.height() / 2,
-    });
-
-    circle.startDrag();
-    try {
-      layer.destroy();
-      assert.equal(true, true, 'no error, that is very good');
-    } catch (e) {
-      assert.equal(true, false, 'error happened');
-    }
-  });
-
   it('update hit on stage drag end', function (done) {
     var stage = addStage();
 
@@ -586,43 +556,189 @@ describe('DragAndDrop', function () {
     assert(Konva.isDragging() === false);
   });
 
-  it('removing parent container while dragging nested node should not throw', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    var group = new Konva.Group();
-    var circle = new Konva.Circle({
-      x: stage.width() / 2,
-      y: stage.height() / 2,
-      radius: 70,
-      fill: 'green',
-      draggable: true,
+  describe('a dragged node leaving the stage', function () {
+    const ways = {
+      'circle.remove()': (layer, group, circle) => circle.remove(),
+      'circle.destroy()': (layer, group, circle) => circle.destroy(),
+      'group.remove()': (layer, group) => group.remove(),
+      'group.destroy()': (layer, group) => group.destroy(),
+      'layer.removeChildren()': (layer) => layer.removeChildren(),
+      'layer.destroyChildren()': (layer) => layer.destroyChildren(),
+    };
+    // a circle in a group in a layer, dragged by the mouse
+    function dragCircle() {
+      var stage = addStage();
+      var layer = new Konva.Layer();
+      var group = new Konva.Group();
+      var circle = new Konva.Circle({
+        x: 100,
+        y: 100,
+        radius: 50,
+        fill: 'green',
+        draggable: true,
+      });
+      group.add(circle);
+      layer.add(group);
+      stage.add(layer);
+      layer.draw();
+
+      simulateMouseDown(stage, { x: 100, y: 100 });
+      simulateMouseMove(stage, { x: 120, y: 100 });
+      assert.equal(circle.isDragging(), true);
+      return { stage, layer, group, circle };
+    }
+
+    Object.entries(ways).forEach(([name, leave]) => {
+      it(`${name} ends the drag once, before detaching`, function () {
+        var { stage, layer, group, circle } = dragCircle();
+
+        var events: string[] = [];
+        stage.on('dragend', () => events.push('dragend'));
+        circle.on('destroy', () => events.push('destroy'));
+        var draws = 0;
+        layer.on('draw', () => draws++);
+
+        leave(layer, group, circle);
+
+        var destroyed = name.includes('destroy');
+        assert.deepEqual(
+          events,
+          destroyed ? ['dragend', 'destroy'] : ['dragend']
+        );
+        // the app may be halfway through its teardown
+        assert.equal(draws, 0, 'no sync draw');
+        assert.equal(Konva.isDragging(), false);
+        assert.equal(Konva.isDragReady(), false);
+
+        simulateMouseMove(stage, { x: 140, y: 100 });
+        simulateMouseUp(stage, { x: 140, y: 100 });
+        assert.deepEqual(
+          events,
+          destroyed ? ['dragend', 'destroy'] : ['dragend']
+        );
+      });
     });
-    group.add(circle);
-    layer.add(group);
-    stage.add(layer);
 
-    // Start dragging
-    simulateMouseDown(stage, { x: 291, y: 112 });
-    simulateMouseMove(stage, { x: 311, y: 112 });
+    it('drags outside of the removed subtree go on, even on the same pointer', function () {
+      var stage = addStage();
+      var layer = new Konva.Layer();
+      stage.add(layer);
+      var rect1 = new Konva.Rect({
+        width: 100,
+        height: 100,
+        fill: 'green',
+        draggable: true,
+      });
+      var rect2 = new Konva.Rect({
+        x: 100,
+        width: 100,
+        height: 100,
+        fill: 'red',
+        draggable: true,
+      });
+      layer.add(rect1, rect2);
+      var tr = new Konva.Transformer({ nodes: [rect1, rect2] });
+      layer.add(tr);
+      layer.draw();
 
-    assert.equal(circle.isDragging(), true, 'circle should be dragging');
+      simulateMouseDown(stage, { x: 20, y: 20 });
+      simulateMouseMove(stage, { x: 40, y: 30 });
+      assert.deepEqual(rect2.position(), { x: 120, y: 10 });
 
-    // layer.remove() only checks if the layer itself is dragging,
-    // not its descendants — the circle stays in DD._dragElements
-    // with a broken parent chain (no stage reference)
-    layer.remove();
+      rect1.destroy();
+      assert.equal(rect2.isDragging(), true);
 
-    // the circle is still registered as dragging but has no stage
-    assert.equal(
-      circle.getStage(),
-      null,
-      'circle should have no stage after parent removal'
-    );
+      simulateMouseMove(stage, { x: 80, y: 60 });
+      assert.deepEqual(rect2.position(), { x: 160, y: 40 });
 
-    // this triggers DD._endDragBefore which crashes accessing null stage
-    simulateMouseUp(stage, { x: 311, y: 112 });
+      simulateMouseUp(stage, { x: 80, y: 60 });
+      assert.equal(Konva.isDragging(), false);
+    });
 
-    assert(Konva.isDragging() === false);
+    it('a dragged container gets its dragend before its children go', function () {
+      var stage = addStage();
+      var layer = new Konva.Layer();
+      var group = new Konva.Group({ draggable: true });
+      group.add(
+        new Konva.Circle({ x: 100, y: 100, radius: 50, fill: 'green' })
+      );
+      layer.add(group);
+      stage.add(layer);
+      layer.draw();
+      simulateMouseDown(stage, { x: 100, y: 100 });
+      simulateMouseMove(stage, { x: 120, y: 100 });
+      assert.equal(group.isDragging(), true);
+
+      var children = -1;
+      group.on('dragend', () => (children = group.getChildren().length));
+      group.destroy();
+
+      assert.equal(children, 1);
+    });
+
+    it('a node removed between its release and its dragend still gets one', function () {
+      var { stage, group, circle } = dragCircle();
+      var events: string[] = [];
+      stage.on('dragend', () => events.push('dragend'));
+      circle.on('destroy', () => events.push('destroy'));
+      // react-konva commits a state update of a mouseup handler before the
+      // window's own mouseup listener fires dragend
+      stage.on('mouseup', () => group.destroy());
+
+      simulateMouseUp(stage, { x: 120, y: 100 });
+
+      assert.deepEqual(events, ['dragend', 'destroy']);
+      assert.equal(Konva.isDragReady(), false);
+    });
+
+    it('a node removed by its own dragend handler gets one dragend', function () {
+      var { stage, group, circle } = dragCircle();
+      var dragends = 0;
+      circle.on('dragend', () => {
+        dragends++;
+        group.destroy();
+      });
+
+      simulateMouseUp(stage, { x: 120, y: 100 });
+
+      assert.equal(dragends, 1);
+      assert.equal(Konva.isDragReady(), false);
+    });
+
+    // one case per check: the next move or the next release drops the drag
+    const offStage = {
+      'restarted by a dragend handler, then moved': (stage, group, circle) => {
+        circle.on('dragend', () => circle.startDrag());
+        group.remove();
+        simulateMouseMove(stage, { x: 140, y: 100 });
+      },
+      'moved off the stage with moveTo(), then released': (
+        stage,
+        group,
+        circle
+      ) => {
+        circle.moveTo(new Konva.Group());
+        simulateMouseUp(stage, { x: 140, y: 100 });
+      },
+    };
+    Object.entries(offStage).forEach(([name, run]) => {
+      it(`a drag whose node left the stage is dropped: ${name}`, function () {
+        var { stage, group, circle } = dragCircle();
+        run(stage, group, circle);
+        assert.equal(Konva.isDragReady(), false);
+      });
+    });
+
+    it('a destroyed layer still has its canvas in dragend', function () {
+      var { layer, circle } = dragCircle();
+      var width = 0;
+      circle.on(
+        'dragend',
+        () => (width = layer.getNativeCanvasElement().width)
+      );
+      layer.destroy();
+      assert.isAbove(width, 0);
+    });
   });
 
   it('destroying group with transformer during drag should not throw', function () {
@@ -1801,6 +1917,33 @@ describe('DragAndDrop', function () {
     circle.off('dragend');
     simulateMouseUp(stage, { x: 150, y: 150 });
     assert.equal(circle.isDragging(), false);
+  });
+
+  it('stopDrag() inside a dragend handler does not fire dragend again', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var circle = new Konva.Circle({
+      x: 70,
+      y: 70,
+      radius: 50,
+      fill: 'green',
+      draggable: true,
+    });
+    layer.add(circle);
+    layer.draw();
+
+    var dragends = 0;
+    circle.on('dragend', function () {
+      dragends += 1;
+      // capped: without the fix this recursed until the stack overflowed
+      if (dragends < 10) circle.stopDrag();
+    });
+
+    simulateMouseDown(stage, { x: 70, y: 70 });
+    simulateMouseMove(stage, { x: 100, y: 100 });
+    simulateMouseUp(stage, { x: 100, y: 100 });
+    assert.equal(dragends, 1);
   });
 });
 

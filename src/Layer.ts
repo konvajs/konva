@@ -519,12 +519,14 @@ export class Layer extends Container<Group | Shape> {
   }
 
   destroy(): this {
+    // after super.destroy(), so dragend and destroy handlers see whole canvases
+    super.destroy();
     this.getCanvas()._releaseIsolationCanvas();
     Util.releaseCanvas(
       this.getNativeCanvasElement(),
       this.getHitCanvas()._canvas
     );
-    return super.destroy();
+    return this;
   }
 
   hitGraphEnabled: GetSet<boolean, this>;

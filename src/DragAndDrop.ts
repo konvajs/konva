@@ -15,6 +15,7 @@ type DragElement = {
   startEvent?: any;
   // when we just put pointer down on a node
   // it will create drag element
+  // 'stopped': released, its dragend is still to fire
   dragStatus: 'ready' | 'dragging' | 'stopped';
 };
 
@@ -89,7 +90,13 @@ export const DD = {
     DD._dragElements.forEach((elem, key) => {
       const { node } = elem;
       // we need to find pointer relative to that node
-      const stage = node.getStage()!;
+      const stage = node.getStage();
+      // its node left the stage without ending the drag: restarted by a
+      // dragend handler, or moved off the stage with moveTo()
+      if (!stage) {
+        DD._dragElements.delete(key);
+        return;
+      }
       // a pointer position of another window is relative to another viewport,
       // it would drag the node to a random place
       if (win && stage._getOwnerWindow() !== win) {
@@ -172,7 +179,12 @@ export const DD = {
         return;
       }
       // we need to find pointer relative to that node
-      const stage = node.getStage()!;
+      const stage = node.getStage();
+      // its node left the stage without ending the drag (see _drag)
+      if (!stage) {
+        DD._dragElements.delete(key);
+        return;
+      }
       // a pointer released in another window ends the drag too - the pointer
       // is up everywhere - but its position is not used for this stage
       if (
@@ -228,6 +240,29 @@ export const DD = {
       drawNode.draw();
     });
   },
+  // A node leaving the stage takes the drags of its subtree with it. Call this
+  // before it detaches: the stage is still known and dragend bubbles as usual.
+  // Drags outside the subtree go on, even on the same pointer. No sync draw,
+  // unlike a release: the removal requests its own draw, and the app may be
+  // halfway through its teardown
+  _endDragsOf(isLeaving: (node: Node) => boolean) {
+    if (!DD._dragElements.size) return;
+    const ended: Array<Node> = [];
+    DD._dragElements.forEach((elem, key) => {
+      const { node } = elem;
+      if (!isLeaving(node)) {
+        return;
+      }
+      // settle the map before any handler runs
+      DD._dragElements.delete(key);
+      if (elem.dragStatus !== 'ready') {
+        ended.push(node);
+      }
+    });
+    ended.forEach((node) => {
+      node.fire('dragend', { type: 'dragend', target: node }, true);
+    });
+  },
   _endDragAfter(evt, only?: DragElement) {
     DD._dragElements.forEach((elem, key) => {
       if (
@@ -236,6 +271,10 @@ export const DD = {
       ) {
         return;
       }
+      // settle the map before any handler runs, as _endDragsOf does: a
+      // removal or stopDrag() inside them finds nothing to end again, and a
+      // startDrag() starts a new drag
+      DD._dragElements.delete(key);
       elem.node.fire(
         'dragend',
         {
@@ -245,10 +284,6 @@ export const DD = {
         },
         true
       );
-      // a dragend handler may have started a new drag of the node
-      if ((elem.dragStatus as string) !== 'dragging') {
-        DD._dragElements.delete(key);
-      }
     });
   },
 };

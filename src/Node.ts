@@ -1079,6 +1079,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   }
   /**
    * remove a node from parent, but don't destroy. You can reuse the node later.
+   * A drag of the node or of its descendants ends first, with `dragend`. That `dragend` has no `evt`.
    * @method
    * @name Konva.Node#remove
    * @returns {Konva.Node}
@@ -1086,21 +1087,12 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * node.remove();
    */
   remove() {
-    if (this.isDragging()) {
-      this.stopDrag();
-    }
-    // we can have drag element but that is not dragged yet
-    // so just clear it
-    DD._dragElements.delete(this._id);
-    // also remove any dragging descendants, otherwise they'll
-    // have a broken parent chain and crash on getStage()
-    DD._dragElements.forEach((elem, key) => {
-      if (this.isAncestorOf(elem.node)) {
-        DD._dragElements.delete(key);
-      }
-    });
+    this._endDrags();
     this._remove();
     return this;
+  }
+  _endDrags() {
+    DD._endDragsOf((node) => node === this || this.isAncestorOf(node));
   }
   _clearCaches() {
     this._clearSelfAndDescendantCache(ABSOLUTE_TRANSFORM);
@@ -1127,7 +1119,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   /**
    * remove and destroy a node. Kill it and delete forever! You should not reuse node after destroy().
    * If the node is a container (Group, Stage or Layer) it will destroy all children too.
-   * The node fires a `destroy` event first, so anything holding a reference to it can let go.
+   * A drag of the node or of its descendants ends first, with `dragend`. That `dragend` has no `evt`.
+   * Then the node fires a `destroy` event, so anything holding a reference to it can let go.
    * When an ancestor is being destroyed the node is already detached from its parent at that point.
    * @method
    * @name Konva.Node#destroy
@@ -1136,6 +1129,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * node.destroy();
    */
   destroy() {
+    // dragend comes before destroy, while the node is whole (see Container.destroy)
+    this._endDrags();
     this._fire('destroy', { target: this });
     PointerEvents.releaseCapturesOf(this);
     this.remove();
