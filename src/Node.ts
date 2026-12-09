@@ -2503,36 +2503,35 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       evt.target = this;
     }
 
+    // As in the DOM, the path is fixed before any handler runs: a handler that
+    // takes the node out of the tree does not hide the event from the
+    // ancestors it had when the event fired
+    const path: Array<Node> = [];
+    for (let node: Node | null = this; node; node = node.parent) {
+      path.push(node);
+    }
+
     const nonBubbling = NON_BUBBLING_EVENTS.indexOf(eventType) !== -1;
-
-    const shouldStop =
-      nonBubbling &&
-      ((compareShape &&
-        (this === compareShape ||
-          (this.isAncestorOf && this.isAncestorOf(compareShape)))) ||
-        (this.nodeType === 'Stage' && !compareShape));
-
-    if (!shouldStop) {
-      this._fire(eventType, evt);
-
-      // simulate event bubbling
-      const stopBubble =
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
+      const next = path[i + 1];
+      // enter and leave stop at the first ancestor shared with the shape the
+      // pointer comes from or goes to, or below the stage without one
+      const shouldStop =
         nonBubbling &&
-        compareShape &&
-        compareShape.isAncestorOf &&
-        compareShape.isAncestorOf(this) &&
-        !compareShape.isAncestorOf(this.parent);
-      if (
-        ((evt && !evt.cancelBubble) || !evt) &&
-        this.parent &&
-        this.parent.isListening() &&
-        !stopBubble
-      ) {
-        if (compareShape && compareShape.parent) {
-          this._fireAndBubble.call(this.parent, eventType, evt, compareShape);
-        } else {
-          this._fireAndBubble.call(this.parent, eventType, evt);
-        }
+        (compareShape
+          ? node === compareShape || node.isAncestorOf(compareShape)
+          : node.nodeType === 'Stage');
+      if (shouldStop) {
+        return;
+      }
+      node._fire(eventType, evt);
+
+      if ((evt && evt.cancelBubble) || !next || !next.isListening()) {
+        return;
+      }
+      if (!compareShape?.parent) {
+        compareShape = undefined;
       }
     }
   }
