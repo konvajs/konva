@@ -3,16 +3,26 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-## Unreleased
+## 10.14.0 (2026-12-09)
 
-- Cached nodes allocate a filter canvas on the first filtered draw. Shapes and groups share the same cached drawing path.
-- `Filters.Mask` uses two bytes of temporary storage per pixel. `Filters.Kaleidoscope` caps large powers at the number of folds the image can show.
-- SVG path parsing and absolute z-index lookups on wide scenes are faster.
-- Reparented label children release their former labels. Custom attribute and event names can be collected after use.
-- Finishing a manual tween and destroying its node now releases the tween's attribute data. A replacement tween that fails during initialization leaves surviving tweens in control of their attributes.
-- Text layout reuses measured line widths. Quadratic path lengths stay accurate when a curve is translated to large coordinates.
-- `Filters.Enhance` and `Filters.Pixelate` process large images faster. Drawing nested groups into a supplied canvas skips repeated lookups of the owning layer.
-- Layers moved to another stage by an add or draw listener keep the destination stage's size and canvas placement.
+### Changed
+
+- Events bubble as in the DOM: a handler that removes its node no longer stops the event before the old ancestors. Stage listeners can now get events whose target was removed, so check `e.target.getStage()` before using it.
+- Removing or destroying a dragged node, or one of its ancestors, ends the drag first: `dragend` fires once, before `destroy`, without `evt`.
+- Inside a `dragend` handler the drag is already over: `Konva.isDragReady()` is false, and `startDrag()` starts a new drag.
+
+### Fixed
+
+- Destroying a group or layer during a drag no longer throws or redraws the whole stage. Removing it fires `dragend` too.
+- `stopDrag()` inside a `dragend` handler no longer recurses until the stack overflows.
+- A layer moved to another stage by an `add` or `draw` listener takes that stage's size.
+- A tween that fails to start no longer takes attributes from other tweens.
+- Quadratic path lengths stay accurate far from the origin.
+- Memory leaks with reparented label children, custom attribute and event names, and finished tweens of destroyed nodes.
+
+### Faster
+
+- Cached nodes, filters (`Mask`, `Kaleidoscope`, `Enhance`, `Pixelate`), text layout, SVG path parsing and z-index lookups.
 
 ## 10.13.0 (2026-12-04)
 
