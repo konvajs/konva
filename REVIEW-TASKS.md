@@ -1,5 +1,12 @@
 # Review tasks
 
+## Open from the December 2026 review
+
+- **Abandoning a manual tween and its node can retain attribute data.** Destroying either releases its registry entries. If both are dropped without destruction, the published `Tween.attrs` and `Tween.tweens` maps keep entries by numeric ID. Finished manual tweens must also remain replayable while the caller holds them.
+- **A child added during `destroyChildren()` can lose its place in the tree.** If a child's `destroy` listener adds another child to the same container, the new child's parent still points to the container after its children array is cleared. Bulk disposal needs consistent semantics for additions and moves made by sibling callbacks.
+
+## September 2026 review
+
 The audit of `73fc720c` (2026-09-13) is closed. Every task it raised is either fixed
 or declined below. Fixed items are listed in `CHANGELOG.md`.
 

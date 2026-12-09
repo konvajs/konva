@@ -650,82 +650,49 @@ describe('TextPath', function () {
     path.destroy();
   });
 
-  it('Text path with underline', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-
-    var c = 'M10,10 C0,0 10,150 100,100 S300,150 400,50';
-
-    var textpath = new Konva.TextPath({
-      fill: 'orange',
-      fontSize: 10,
-      fontFamily: 'Arial',
-      letterSpacing: 5,
-      text: 'All the worlds a stage.',
-      textDecoration: 'underline',
-      data: c,
-      draggable: true,
-    });
-
-    layer.add(textpath);
-    stage.add(layer);
-
-    var trace =
-      'rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();save();translate();rotate();fillStyle;fillText();lineTo();restore();stroke();restore();restore();';
-
-    assert.equal(layer.getContext().getTrace(true), trace);
-  });
-
-  it('Text path with line-through', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-
-    var c = 'M10,10 C0,0 10,150 100,100 S300,150 400,50';
-
-    var textpath = new Konva.TextPath({
-      fill: 'black',
+  it('draws each text decoration along both legs of a path', function () {
+    const layer = new Konva.Layer();
+    addStage({ width: 140, height: 160 }).add(layer);
+    const text = new Konva.TextPath({
+      text: ' '.repeat(30),
+      data: 'M10 30 H60 V140',
       fontSize: 30,
-      fontFamily: 'Arial',
-      letterSpacing: 5,
-      text: 'All the worlds a stage.',
-      textDecoration: 'line-through',
-      data: c,
-      draggable: true,
+      fill: 'black',
     });
-
-    layer.add(textpath);
-    stage.add(layer);
-
-    var trace =
-      'restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();stroke();restore();restore();';
-
-    assert.equal(layer.getContext().getTrace(true), trace);
+    layer.add(text);
+    const hasInk = (x: number, y: number) =>
+      layer.getContext().getImageData(x, y, 1, 1).data[3] > 0;
+    for (const decoration of [
+      'underline',
+      'line-through',
+      'underline line-through',
+    ]) {
+      text.textDecoration(decoration);
+      layer.draw();
+      const underline = decoration.includes('underline');
+      const strike = decoration.includes('line-through');
+      assert.equal(hasInk(30, 46), underline);
+      assert.equal(hasInk(44, 75), underline);
+      assert.equal(hasInk(30, 30), strike);
+      assert.equal(hasInk(60, 75), strike);
+    }
   });
 
-  it('Text path with underline and line-through', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-
-    var c = 'M10,10 C0,0 10,150 100,100 S300,150 400,50';
-
-    var textpath = new Konva.TextPath({
-      fill: 'orange',
-      fontSize: 10,
-      fontFamily: 'Arial',
-      letterSpacing: 5,
-      text: 'All the worlds a stage.',
-      textDecoration: 'underline line-through',
-      data: c,
-      draggable: true,
+  it('draws a strikethrough at the rendered glyph angle and width', function () {
+    const layer = new Konva.Layer();
+    addStage({ width: 80, height: 80 }).add(layer);
+    const text = new Konva.TextPath({
+      text: ' ',
+      data: 'M20 20 H70',
+      fontSize: 30,
+      fill: 'black',
+      textDecoration: 'line-through',
     });
-
-    layer.add(textpath);
-    stage.add(layer);
-
-    var trace =
-      'restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();save();translate();rotate();lineTo();restore();stroke();restore();restore();';
-
-    assert.equal(layer.getContext().getTrace(true), trace);
+    layer.add(text);
+    text.glyphInfo[0].rotation = Math.PI / 2;
+    text.glyphInfo[0].width = 40;
+    layer.draw();
+    assert.isAbove(layer.getContext().getImageData(20, 45, 1, 1).data[3], 0);
   });
 
   it('text decoration uses the fill selected by fillPriority', function () {

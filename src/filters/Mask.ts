@@ -3,179 +3,28 @@ import type { Filter } from '../Node.ts';
 import { Node } from '../Node.ts';
 import { getNumberValidator } from '../Validators.ts';
 
-function pixelAt(idata, x: number, y: number) {
-  let idx = (y * idata.width + x) * 4;
-  const d: Array<number> = [];
-  d.push(
-    idata.data[idx++],
-    idata.data[idx++],
-    idata.data[idx++],
-    idata.data[idx++]
-  );
-  return d;
-}
-
-function rgbDistance(p1, p2) {
-  return Math.sqrt(
-    Math.pow(p1[0] - p2[0], 2) +
-      Math.pow(p1[1] - p2[1], 2) +
-      Math.pow(p1[2] - p2[2], 2)
-  );
-}
-
-function rgbMean(pTab) {
-  const m = [0, 0, 0];
-
-  for (let i = 0; i < pTab.length; i++) {
-    m[0] += pTab[i][0];
-    m[1] += pTab[i][1];
-    m[2] += pTab[i][2];
-  }
-
-  m[0] /= pTab.length;
-  m[1] /= pTab.length;
-  m[2] /= pTab.length;
-
-  return m;
-}
-
-function backgroundMask(idata, threshold) {
-  const rgbv_no = pixelAt(idata, 0, 0);
-  const rgbv_ne = pixelAt(idata, idata.width - 1, 0);
-  const rgbv_so = pixelAt(idata, 0, idata.height - 1);
-  const rgbv_se = pixelAt(idata, idata.width - 1, idata.height - 1);
-
-  if (
-    rgbDistance(rgbv_no, rgbv_ne) < threshold &&
-    rgbDistance(rgbv_ne, rgbv_se) < threshold &&
-    rgbDistance(rgbv_se, rgbv_so) < threshold &&
-    rgbDistance(rgbv_so, rgbv_no) < threshold
-  ) {
-    // Mean color
-    const mean = rgbMean([rgbv_ne, rgbv_no, rgbv_se, rgbv_so]);
-
-    // Mask based on color distance
-    const mask: Array<number> = [];
-    for (let i = 0; i < idata.width * idata.height; i++) {
-      const d = rgbDistance(mean, [
-        idata.data[i * 4],
-        idata.data[i * 4 + 1],
-        idata.data[i * 4 + 2],
-      ]);
-      mask[i] = d < threshold ? 0 : 255;
-    }
-
-    return mask;
-  }
-}
-
-function applyMask(idata, mask) {
-  for (let i = 0; i < idata.width * idata.height; i++) {
-    idata.data[4 * i + 3] = mask[i];
-  }
-}
-
-function erodeMask(mask, sw, sh) {
-  const weights = [1, 1, 1, 1, 0, 1, 1, 1, 1];
-  const side = Math.round(Math.sqrt(weights.length));
-  const halfSide = Math.floor(side / 2);
-
-  const maskResult: Array<number> = [];
-  for (let y = 0; y < sh; y++) {
-    for (let x = 0; x < sw; x++) {
-      const so = y * sw + x;
-      let a = 0;
-      for (let cy = 0; cy < side; cy++) {
-        for (let cx = 0; cx < side; cx++) {
-          const scy = y + cy - halfSide;
-          const scx = x + cx - halfSide;
-
-          if (scy >= 0 && scy < sh && scx >= 0 && scx < sw) {
-            const srcOff = scy * sw + scx;
-            const wt = weights[cy * side + cx];
-
-            a += mask[srcOff] * wt;
-          }
+// Cells outside the image contribute zero to each 3-by-3 neighborhood.
+function countNeighbors(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  visit: (index: number, count: number) => void
+) {
+  for (let y = 0; y < height; y++) {
+    const top = Math.max(0, y - 1);
+    const bottom = Math.min(height - 1, y + 1);
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - 1);
+      const right = Math.min(width - 1, x + 1);
+      let count = 0;
+      for (let row = top; row <= bottom; row++) {
+        for (let col = left; col <= right; col++) {
+          count += mask[row * width + col];
         }
       }
-
-      maskResult[so] = a === 255 * 8 ? 255 : 0;
+      visit(y * width + x, count);
     }
   }
-
-  return maskResult;
-}
-
-function dilateMask(mask, sw, sh) {
-  const weights = [1, 1, 1, 1, 1, 1, 1, 1, 1];
-  const side = Math.round(Math.sqrt(weights.length));
-  const halfSide = Math.floor(side / 2);
-
-  const maskResult: Array<number> = [];
-  for (let y = 0; y < sh; y++) {
-    for (let x = 0; x < sw; x++) {
-      const so = y * sw + x;
-      let a = 0;
-      for (let cy = 0; cy < side; cy++) {
-        for (let cx = 0; cx < side; cx++) {
-          const scy = y + cy - halfSide;
-          const scx = x + cx - halfSide;
-
-          if (scy >= 0 && scy < sh && scx >= 0 && scx < sw) {
-            const srcOff = scy * sw + scx;
-            const wt = weights[cy * side + cx];
-
-            a += mask[srcOff] * wt;
-          }
-        }
-      }
-
-      maskResult[so] = a >= 255 * 4 ? 255 : 0;
-    }
-  }
-
-  return maskResult;
-}
-
-function smoothEdgeMask(mask, sw: number, sh: number) {
-  const weights = [
-    1 / 9,
-    1 / 9,
-    1 / 9,
-    1 / 9,
-    1 / 9,
-    1 / 9,
-    1 / 9,
-    1 / 9,
-    1 / 9,
-  ];
-  const side = Math.round(Math.sqrt(weights.length));
-  const halfSide = Math.floor(side / 2);
-
-  const maskResult: Array<number> = [];
-  for (let y = 0; y < sh; y++) {
-    for (let x = 0; x < sw; x++) {
-      const so = y * sw + x;
-      let a = 0;
-      for (let cy = 0; cy < side; cy++) {
-        for (let cx = 0; cx < side; cx++) {
-          const scy = y + cy - halfSide;
-          const scx = x + cx - halfSide;
-
-          if (scy >= 0 && scy < sh && scx >= 0 && scx < sw) {
-            const srcOff = scy * sw + scx;
-            const wt = weights[cy * side + cx];
-
-            a += mask[srcOff] * wt;
-          }
-        }
-      }
-
-      maskResult[so] = a;
-    }
-  }
-
-  return maskResult;
 }
 
 /**
@@ -190,23 +39,52 @@ function smoothEdgeMask(mask, sw: number, sh: number) {
  * node.threshold(200);
  */
 export const Mask: Filter = function (imageData) {
-  // Detect pixels close to the background color
+  const { data, width, height } = imageData;
   const threshold = this.attrs.threshold ?? 10;
-  let mask = backgroundMask(imageData, threshold);
-  if (mask) {
-    // Erode
-    mask = erodeMask(mask, imageData.width, imageData.height);
+  const lastRow = (height - 1) * width;
+  const corners = [0, width - 1, lastRow + width - 1, lastRow].map(
+    (i) => i * 4
+  );
 
-    // Dilate
-    mask = dilateMask(mask, imageData.width, imageData.height);
-
-    // Gradient
-    mask = smoothEdgeMask(mask, imageData.width, imageData.height);
-
-    // Apply mask
-    applyMask(imageData, mask);
+  function isBackground(offset: number, r: number, g: number, b: number) {
+    return (
+      Math.sqrt(
+        (data[offset] - r) ** 2 +
+          (data[offset + 1] - g) ** 2 +
+          (data[offset + 2] - b) ** 2
+      ) < threshold
+    );
   }
 
+  // Adjacent corners must agree before their mean is used as the background.
+  const mean = [0, 0, 0];
+  for (let i = 0; i < corners.length; i++) {
+    const offset = corners[i];
+    const next = corners[(i + 1) % 4];
+    if (!isBackground(offset, data[next], data[next + 1], data[next + 2])) {
+      return imageData;
+    }
+    for (let channel = 0; channel < 3; channel++) {
+      mean[channel] += data[offset + channel] / 4;
+    }
+  }
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    mask[i] = isBackground(i * 4, mean[0], mean[1], mean[2]) ? 0 : 1;
+  }
+
+  // Erosion tests the eight surrounding cells. Dilation and feathering
+  // include the center in the count.
+  const eroded = new Uint8Array(mask.length);
+  countNeighbors(mask, width, height, (i, count) => {
+    eroded[i] = count - mask[i] === 8 ? 1 : 0;
+  });
+  countNeighbors(eroded, width, height, (i, count) => {
+    mask[i] = count >= 4 ? 1 : 0;
+  });
+  countNeighbors(mask, width, height, (i, count) => {
+    data[i * 4 + 3] = (count * 255) / 9;
+  });
   return imageData;
 };
 

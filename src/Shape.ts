@@ -696,8 +696,7 @@ export class Shape<
     // 2 - when we are caching current
     // 3 - when node is cached and we need to draw it into layer
 
-    const layer = this.getLayer();
-    const canvas = can || layer!.getCanvas(),
+    const canvas = can || this.getLayer()!.getCanvas(),
       context = canvas.getContext() as SceneContext,
       cachedCanvas = this._getCanvasCache(),
       drawFunc = this.getSceneFunc(),
@@ -710,12 +709,7 @@ export class Shape<
     }
     // if node is cached we just need to draw from cache
     if (cachedCanvas) {
-      context.save();
-
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      this._drawCachedSceneCanvas(context);
-      context.restore();
+      this._drawCachedCanvas(context, top);
       return this;
     }
 
@@ -804,8 +798,7 @@ export class Shape<
       return this;
     }
 
-    const layer = this.getLayer(),
-      canvas = can || layer!.hitCanvas,
+    const canvas = can || this.getLayer()!.hitCanvas,
       context = canvas && canvas.getContext(),
       drawFunc = this.hitFunc() || this.sceneFunc(),
       cachedHitCanvas = this._getCachedHitCanvas(top);
@@ -817,13 +810,7 @@ export class Shape<
     }
 
     if (cachedHitCanvas) {
-      context.save();
-
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-
-      this._drawCachedHitCanvas(context, cachedHitCanvas);
-      context.restore();
+      this._drawCachedCanvas(context, top, cachedHitCanvas);
       return this;
     }
     if (!drawFunc) {

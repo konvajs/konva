@@ -20,46 +20,18 @@ export const Contrast: Filter = function (imageData) {
 // CSS contrast(v) scales the distance from mid-grey by v.
 _registerCSSFilterFallback('contrast', applyContrast);
 
+function contrastChannel(value: number, adjust: number) {
+  const result = ((value / 255 - 0.5) * adjust + 0.5) * 255;
+  // Floating-point ImageData can store values outside the byte range.
+  return Math.max(0, Math.min(255, result));
+}
+
 function applyContrast(imageData: ImageData, adjust: number) {
-  const data = imageData.data,
-    nPixels = data.length;
-  let red = 150,
-    green = 150,
-    blue = 150;
-
-  for (let i = 0; i < nPixels; i += 4) {
-    red = data[i];
-    green = data[i + 1];
-    blue = data[i + 2];
-
-    //Red channel
-    red /= 255;
-    red -= 0.5;
-    red *= adjust;
-    red += 0.5;
-    red *= 255;
-
-    //Green channel
-    green /= 255;
-    green -= 0.5;
-    green *= adjust;
-    green += 0.5;
-    green *= 255;
-
-    //Blue channel
-    blue /= 255;
-    blue -= 0.5;
-    blue *= adjust;
-    blue += 0.5;
-    blue *= 255;
-
-    red = red < 0 ? 0 : red > 255 ? 255 : red;
-    green = green < 0 ? 0 : green > 255 ? 255 : green;
-    blue = blue < 0 ? 0 : blue > 255 ? 255 : blue;
-
-    data[i] = red;
-    data[i + 1] = green;
-    data[i + 2] = blue;
+  const { data } = imageData;
+  for (let i = 0, len = data.length; i < len; i += 4) {
+    data[i] = contrastChannel(data[i], adjust);
+    data[i + 1] = contrastChannel(data[i + 1], adjust);
+    data[i + 2] = contrastChannel(data[i + 2], adjust);
   }
 }
 

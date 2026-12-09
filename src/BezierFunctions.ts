@@ -697,51 +697,40 @@ export const cValues = [
 // LUT for binomial coefficient arrays per curve order 'n'
 export const binomialCoefficients = [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1]];
 
-export const getCubicArcLength = (xs: number[], ys: number[], t: number) => {
+// Integrate the curve speed directly. Both orders use quadrature so a nearly
+// straight quadratic stays well-conditioned.
+function arcLength(t: number, speed: (u: number) => number) {
   const z = t / 2;
   let sum = 0;
   for (let i = 0; i < tValues20.length; i++) {
-    const correctedT = z * tValues20[i] + z;
-    sum += cValues20[i] * BFunc(xs, ys, correctedT);
+    sum += cValues20[i] * speed(z * tValues20[i] + z);
   }
   return z * sum;
-};
-
-// a quadratic elevated to a cubic is the same curve, and the cubic quadrature
-// is stable where the closed form for a quadratic cancels itself out
-export const getQuadraticArcLength = (xs: number[], ys: number[], t = 1) =>
-  getCubicArcLength(
-    [
-      xs[0],
-      xs[0] + (2 / 3) * (xs[1] - xs[0]),
-      xs[2] + (2 / 3) * (xs[1] - xs[2]),
-      xs[2],
-    ],
-    [
-      ys[0],
-      ys[0] + (2 / 3) * (ys[1] - ys[0]),
-      ys[2] + (2 / 3) * (ys[1] - ys[2]),
-      ys[2],
-    ],
-    t
-  );
-
-function BFunc(xs: number[], ys: number[], t: number) {
-  // Interpolate the three derivative control points of a cubic curve.
-  const mt = 1 - t;
-  const a = mt * mt;
-  const b = 2 * mt * t;
-  const c = t * t;
-  const dx =
-    a * (3 * (xs[1] - xs[0])) +
-    b * (3 * (xs[2] - xs[1])) +
-    c * (3 * (xs[3] - xs[2]));
-  const dy =
-    a * (3 * (ys[1] - ys[0])) +
-    b * (3 * (ys[2] - ys[1])) +
-    c * (3 * (ys[3] - ys[2]));
-  return Math.sqrt(dx * dx + dy * dy);
 }
+
+export const getCubicArcLength = (xs: number[], ys: number[], t: number) =>
+  arcLength(t, (u) => {
+    const mt = 1 - u;
+    const a = mt * mt;
+    const b = 2 * mt * u;
+    const c = u * u;
+    const dx =
+      a * (3 * (xs[1] - xs[0])) +
+      b * (3 * (xs[2] - xs[1])) +
+      c * (3 * (xs[3] - xs[2]));
+    const dy =
+      a * (3 * (ys[1] - ys[0])) +
+      b * (3 * (ys[2] - ys[1])) +
+      c * (3 * (ys[3] - ys[2]));
+    return Math.sqrt(dx * dx + dy * dy);
+  });
+
+export const getQuadraticArcLength = (xs: number[], ys: number[], t = 1) =>
+  arcLength(t, (u) => {
+    const dx = (1 - u) * (xs[1] - xs[0]) + u * (xs[2] - xs[1]);
+    const dy = (1 - u) * (ys[1] - ys[0]) + u * (ys[2] - ys[1]);
+    return 2 * Math.sqrt(dx * dx + dy * dy);
+  });
 
 export const t2length = (
   length: number,

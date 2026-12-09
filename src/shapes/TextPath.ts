@@ -166,15 +166,6 @@ export class TextPath extends Shape<TextPathConfig> {
           context.lineTo(glyphInfo[i].width, underlineOffset);
         }
         context.restore();
-
-        //// To assist with debugging visually, uncomment following
-        //
-        // if (i % 2) context.strokeStyle = 'cyan';
-        // else context.strokeStyle = 'green';
-        // var p1 = glyphInfo[i].p1;
-        // context.moveTo(p0.x, p0.y);
-        // context.lineTo(p1.x, p1.y);
-        // context.stroke();
       }
     } finally {
       this._styleTransform = undefined;
@@ -186,20 +177,13 @@ export class TextPath extends Shape<TextPathConfig> {
 
     if (hasLineThrough) {
       context.beginPath();
-      for (let i = 0; i < glyphInfo.length; i++) {
-        context.save();
-
-        const p0 = glyphInfo[i].p0;
-
-        context.translate(p0.x, p0.y);
-        context.rotate(glyphInfo[i].rotation);
-
-        if (i === 0) {
-          context.moveTo(0, 0);
-        }
-
-        context.lineTo(glyphInfo[i].width, 0);
-        context.restore();
+      const first = glyphInfo[0];
+      if (first) context.moveTo(first.p0.x, first.p0.y);
+      for (const { p0, rotation, width } of glyphInfo) {
+        context.lineTo(
+          p0.x + width * Math.cos(rotation),
+          p0.y + width * Math.sin(rotation)
+        );
       }
       if (context._applyDecorationStyle(this)) context.stroke();
     }
@@ -208,16 +192,9 @@ export class TextPath extends Shape<TextPathConfig> {
   }
   _hitFunc(context: Context) {
     context.beginPath();
-
-    const glyphInfo = this.glyphInfo;
-    if (glyphInfo.length >= 1) {
-      const p0 = glyphInfo[0].p0;
-      context.moveTo(p0.x, p0.y);
-    }
-    for (let i = 0; i < glyphInfo.length; i++) {
-      const p1 = glyphInfo[i].p1;
-      context.lineTo(p1.x, p1.y);
-    }
+    const first = this.glyphInfo[0];
+    if (first) context.moveTo(first.p0.x, first.p0.y);
+    for (const { p1 } of this.glyphInfo) context.lineTo(p1.x, p1.y);
     context.setAttr('lineWidth', this.fontSize());
     context.setAttr('strokeStyle', this.colorKey);
     context.stroke();

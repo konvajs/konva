@@ -125,89 +125,38 @@ export class Layer extends Container<Group | Shape> {
     this.getHitCanvas().getContext().clear(bounds);
     return this;
   }
-  // extend Node.prototype.setZIndex
+  private _syncCanvasOrder() {
+    const stage = this.getStage();
+    if (!stage?.content) return false;
+    const next = stage.children[this.index + 1];
+    stage.content.insertBefore(
+      this.getNativeCanvasElement(),
+      next?.getNativeCanvasElement() ?? null
+    );
+    return true;
+  }
   setZIndex(index: number) {
     super.setZIndex(index);
-    const stage = this.getStage();
-    if (stage && stage.content) {
-      stage.content.removeChild(this.getNativeCanvasElement());
-
-      if (index < stage.children.length - 1) {
-        stage.content.insertBefore(
-          this.getNativeCanvasElement(),
-          stage.children[index + 1].getCanvas()._canvas
-        );
-      } else {
-        stage.content.appendChild(this.getNativeCanvasElement());
-      }
-    }
+    this._syncCanvasOrder();
     return this;
   }
   moveToTop() {
-    Node.prototype.moveToTop.call(this);
-    const stage = this.getStage();
-    if (stage && stage.content) {
-      stage.content.removeChild(this.getNativeCanvasElement());
-      stage.content.appendChild(this.getNativeCanvasElement());
-    }
+    super.moveToTop();
+    this._syncCanvasOrder();
     return true;
   }
   moveUp() {
-    const moved = Node.prototype.moveUp.call(this);
-    if (!moved) {
-      return false;
-    }
-    const stage = this.getStage();
-    if (!stage || !stage.content) {
-      return false;
-    }
-    stage.content.removeChild(this.getNativeCanvasElement());
-
-    if (this.index < stage.children.length - 1) {
-      stage.content.insertBefore(
-        this.getNativeCanvasElement(),
-        stage.children[this.index + 1].getCanvas()._canvas
-      );
-    } else {
-      stage.content.appendChild(this.getNativeCanvasElement());
-    }
-    return true;
+    return super.moveUp() && this._syncCanvasOrder();
   }
-  // extend Node.prototype.moveDown
   moveDown() {
-    if (Node.prototype.moveDown.call(this)) {
-      const stage = this.getStage();
-      if (stage) {
-        const children = stage.children;
-        if (stage.content) {
-          stage.content.removeChild(this.getNativeCanvasElement());
-          stage.content.insertBefore(
-            this.getNativeCanvasElement(),
-            children[this.index + 1].getCanvas()._canvas
-          );
-        }
-      }
-      return true;
-    }
-    return false;
+    const moved = super.moveDown();
+    if (moved) this._syncCanvasOrder();
+    return moved;
   }
-  // extend Node.prototype.moveToBottom
   moveToBottom() {
-    if (Node.prototype.moveToBottom.call(this)) {
-      const stage = this.getStage();
-      if (stage) {
-        const children = stage.children;
-        if (stage.content) {
-          stage.content.removeChild(this.getNativeCanvasElement());
-          stage.content.insertBefore(
-            this.getNativeCanvasElement(),
-            children[1].getCanvas()._canvas
-          );
-        }
-      }
-      return true;
-    }
-    return false;
+    const moved = super.moveToBottom();
+    if (moved) this._syncCanvasOrder();
+    return moved;
   }
   getLayer() {
     return this;

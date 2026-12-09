@@ -2105,6 +2105,13 @@ describe('Path', function () {
     });
   });
 
+  it('translating a quadratic path preserves its length', function () {
+    const path = new Konva.Path({ data: 'M0 0 q2 4 4 0' });
+    const length = path.getLength();
+    path.data('M10000000000000000 0 q2 4 4 0');
+    assert.closeTo(path.getLength(), length, 1e-10);
+  });
+
   it('getPointAtLength walks an elliptical arc by distance, not by angle', function () {
     var path = new Konva.Path({ data: 'M 0 0 A 100 50 0 0 1 100 50' });
     assert.closeTo(path.getLength(), 121.104, 0.001);

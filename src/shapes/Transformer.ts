@@ -1463,9 +1463,9 @@ export class Transformer extends Group {
       // skip offset:
       localTransform.translate(node.offsetX(), node.offsetY());
 
-      const newLocalTransform = new Transform();
-      newLocalTransform
-        .multiply(parentTransform.copy().invert())
+      const newLocalTransform = parentTransform
+        .copy()
+        .invert()
         .multiply(delta)
         .multiply(parentTransform)
         .multiply(localTransform);

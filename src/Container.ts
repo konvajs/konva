@@ -110,10 +110,7 @@ export abstract class Container<
    * layer.add(...shapes);
    */
   add(...children: ChildType[]) {
-    if (children.length === 0) {
-      return this;
-    }
-    if (children.length > 1) {
+    if (children.length !== 1) {
       for (let i = 0; i < children.length; i++) {
         this.add(children[i]);
       }
@@ -127,11 +124,10 @@ export abstract class Container<
     this._validateAdd(child);
     child.index = this.children.length;
     child.parent = this;
-    child._clearCaches();
     this.children.push(child);
-    this._fire('add', {
-      child: child,
-    });
+    // Transform change listeners can move the child while caches are cleared.
+    child._clearCaches();
+    this._fire('add', { child });
     this._notifySubtreeChange();
     this._requestDraw();
     // chainable
@@ -185,9 +181,9 @@ export abstract class Container<
    * });
    */
   find<ChildNode extends Node>(selector): Array<ChildNode> {
-    // protecting _generalFind to prevent user from accidentally adding
-    // second argument and getting unexpected `findOne` result
-    return this._generalFind<ChildNode>(selector, false);
+    const results: ChildNode[] = [];
+    this._findDescendants(_parseSelector(selector), results);
+    return results;
   }
   /**
    * return a first node from `find` method
@@ -210,45 +206,26 @@ export abstract class Container<
   findOne<ChildNode extends Node = Node>(
     selector: string | Function
   ): ChildNode | undefined {
-    const result = this._generalFind<ChildNode>(selector, true);
-    return result.length > 0 ? result[0] : undefined;
+    return this._findDescendants(_parseSelector(selector)) as
+      ChildNode | undefined;
   }
-  _generalFind<ChildNode extends Node>(
-    selector: string | Function,
-    findOne: boolean
-  ) {
-    const retArr: Array<ChildNode> = [];
-    const match = _parseSelector(selector);
-
-    this._descendants((node) => {
-      const valid = match(node);
-      if (valid) {
-        retArr.push(node as ChildNode);
-      }
-      if (valid && findOne) {
-        return true;
-      }
-      return false;
-    });
-
-    return retArr;
-  }
-  private _descendants(fn: (n: Node) => boolean) {
-    let shouldStop = false;
+  private _findDescendants(
+    match: (node: Node) => boolean,
+    results?: Node[]
+  ): Node | undefined {
     for (const child of this.children) {
-      shouldStop = fn(child);
-      if (shouldStop) {
-        return true;
+      if (match(child)) {
+        if (!results) return child;
+        results.push(child);
       }
-      if (!child.hasChildren()) {
-        continue;
-      }
-      shouldStop = (child as unknown as Container)._descendants(fn);
-      if (shouldStop) {
-        return true;
+      if (child.hasChildren()) {
+        const found = (child as unknown as Container)._findDescendants(
+          match,
+          results
+        );
+        if (found) return found;
       }
     }
-    return false;
   }
   // extenders
   toObject() {
@@ -342,23 +319,15 @@ export abstract class Container<
     this._requestDraw();
   }
   drawScene(can?: SceneCanvas, top?: Node) {
-    const layer = this.getLayer()!,
-      canvas = can || (layer && layer.getCanvas()),
-      context = canvas && canvas.getContext(),
-      cachedCanvas = this._getCanvasCache(),
-      cachedSceneCanvas = cachedCanvas && cachedCanvas.scene;
+    const canvas = can || this.getLayer()?.getCanvas();
 
     const caching = top === this;
     if (!(top ? this._isVisible(top) : this.isVisible()) && !caching) {
       return this;
     }
 
-    if (cachedSceneCanvas) {
-      context.save();
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      this._drawCachedSceneCanvas(context);
-      context.restore();
+    if (this._getCanvasCache()) {
+      this._drawCachedCanvas(canvas!.getContext(), top);
     } else {
       this._drawChildren('drawScene', canvas, top);
     }
@@ -369,17 +338,11 @@ export abstract class Container<
       return this;
     }
 
-    const layer = this.getLayer()!,
-      canvas = can || (layer && layer.hitCanvas),
-      context = canvas && canvas.getContext(),
-      cachedHitCanvas = this._getCachedHitCanvas(top);
+    const canvas = can || this.getLayer()?.hitCanvas;
+    const cachedHitCanvas = this._getCachedHitCanvas(top);
 
     if (cachedHitCanvas) {
-      context.save();
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      this._drawCachedHitCanvas(context, cachedHitCanvas);
-      context.restore();
+      this._drawCachedCanvas(canvas!.getContext(), top, cachedHitCanvas);
     } else {
       this._drawChildren('drawHit', canvas, top);
     }
@@ -448,27 +411,23 @@ export abstract class Container<
     if (cachedRect) return cachedRect;
     const skipTransform = config.skipTransform;
     const relativeTo = config.relativeTo;
-    const [a, b, c, d] = this.getAbsoluteTransform().getMatrix();
     // A zero scale cannot project local padding for a non-scaling stroke.
     const measureTransformed =
-      !skipTransform && (config._forDrawing || a * d - b * c === 0);
+      !skipTransform &&
+      (config._forDrawing || !this.getAbsoluteTransform().isInvertible());
 
-    let minX, minY, maxX, maxY;
-    let selfRect = {
-      x: Infinity,
-      y: Infinity,
-      width: 0,
-      height: 0,
-    };
-    const that = this;
-    this.children?.forEach(function (child) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    this.children?.forEach((child) => {
       // skip invisible children
       if (!child.visible()) {
         return;
       }
 
       const rect = child.getClientRect({
-        relativeTo: measureTransformed ? relativeTo : that,
+        relativeTo: measureTransformed ? relativeTo : this,
         _forDrawing: config._forDrawing,
         skipShadow: config.skipShadow,
         skipStroke: config.skipStroke,
@@ -483,35 +442,16 @@ export abstract class Container<
         return;
       }
 
-      if (minX === undefined) {
-        // initial value for first child
-        minX = rect.x;
-        minY = rect.y;
-        maxX = rect.x + rect.width;
-        maxY = rect.y + rect.height;
-      } else {
-        minX = Math.min(minX, rect.x);
-        minY = Math.min(minY, rect.y);
-        maxX = Math.max(maxX, rect.x + rect.width);
-        maxY = Math.max(maxY, rect.y + rect.height);
-      }
+      minX = Math.min(minX, rect.x);
+      minY = Math.min(minY, rect.y);
+      maxX = Math.max(maxX, rect.x + rect.width);
+      maxY = Math.max(maxY, rect.y + rect.height);
     });
 
-    if (minX !== undefined) {
-      selfRect = {
-        x: minX,
-        y: minY,
-        width: maxX - minX,
-        height: maxY - minY,
-      };
-    } else {
-      selfRect = {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-      };
-    }
+    const selfRect =
+      minX === Infinity
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 
     if (!skipTransform && !measureTransformed) {
       return this._transformedRect(selfRect, relativeTo);

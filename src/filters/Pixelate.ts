@@ -19,38 +19,30 @@ import { getNumberValidator } from '../Validators.ts';
  */
 
 export const Pixelate: Filter = function (imageData, pixelRatio = 1) {
-  let pixelSize = Math.ceil(this.pixelSize() * pixelRatio),
-    width = imageData.width,
-    height = imageData.height,
-    nBinsX = Math.ceil(width / pixelSize),
-    nBinsY = Math.ceil(height / pixelSize),
-    data = imageData.data;
+  const pixelSize = Math.ceil(this.pixelSize() * pixelRatio);
+  const { data, width, height } = imageData;
 
   if (pixelSize <= 0) {
     Util.error('pixelSize value can not be <= 0');
     return;
   }
 
-  for (let xBin = 0; xBin < nBinsX; xBin += 1) {
-    for (let yBin = 0; yBin < nBinsY; yBin += 1) {
-      // Initialize the color accumlators to 0
+  if (!Number.isFinite(pixelSize)) return;
+
+  for (let top = 0; top < height; top += pixelSize) {
+    const bottom = Math.min(top + pixelSize, height);
+    for (let left = 0; left < width; left += pixelSize) {
+      const right = Math.min(left + pixelSize, width);
       let red = 0;
       let green = 0;
       let blue = 0;
       let alpha = 0;
 
-      // Determine which pixels are included in this bin
-      const xBinStart = xBin * pixelSize;
-      const xBinEnd = Math.min(xBinStart + pixelSize, width);
-      const yBinStart = yBin * pixelSize;
-      const yBinEnd = Math.min(yBinStart + pixelSize, height);
-
-      // Add all of the pixels to this bin!
-      for (let x = xBinStart; x < xBinEnd; x += 1) {
-        for (let y = yBinStart; y < yBinEnd; y += 1) {
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
           const i = (width * y + x) * 4;
           const a = data[i + 3];
-          red += data[i + 0] * a;
+          red += data[i] * a;
           green += data[i + 1] * a;
           blue += data[i + 2] * a;
           alpha += a;
@@ -63,13 +55,12 @@ export const Pixelate: Filter = function (imageData, pixelRatio = 1) {
         green = green / alpha;
         blue = blue / alpha;
       }
-      alpha = alpha / ((xBinEnd - xBinStart) * (yBinEnd - yBinStart));
+      alpha = alpha / ((right - left) * (bottom - top));
 
-      // Draw this bin
-      for (let x = xBinStart; x < xBinEnd; x += 1) {
-        for (let y = yBinStart; y < yBinEnd; y += 1) {
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
           const i = (width * y + x) * 4;
-          data[i + 0] = red;
+          data[i] = red;
           data[i + 1] = green;
           data[i + 2] = blue;
           data[i + 3] = alpha;

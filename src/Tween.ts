@@ -3,6 +3,7 @@ import { Animation } from './Animation.ts';
 import type { NodeConfig } from './Node.ts';
 import { Node } from './Node.ts';
 import { Konva } from './Global.ts';
+import type { Stage } from './Stage.ts';
 import type { Line } from './shapes/Line.ts';
 
 // every config key that is not an attribute to tween
@@ -56,6 +57,62 @@ function tweenColor(start, diff, i) {
     ')'
   );
 }
+
+function prepareTweenAttr(node: Node, key: string, end: any) {
+  let diff, trueEnd, trueStart;
+  let start = node.getAttr(key);
+
+  if (Util._isArray(end) || Util._isArray(start)) {
+    diff = [];
+    // only normalized arrays are interpolated, so the values the user asked
+    // for are restored when the tween ends
+    trueStart = start;
+    trueEnd = end;
+    // an attribute the node does not have yet starts from zeros, a scalar
+    // side tweens every entry. A copy of start, as the colour stops are
+    // replaced by RGBA objects below
+    start = Util._isArray(start)
+      ? start.slice()
+      : new Array(end.length).fill(start || 0);
+    if (!Util._isArray(end)) {
+      end = new Array(start.length).fill(end);
+    }
+    const len = Math.max(end.length, start.length);
+
+    if (key === 'points' && end.length !== start.length) {
+      // Insert extra points along the shorter path so both can interpolate.
+      const closed = (node as Line).closed();
+      if (end.length > start.length) {
+        start = Util._prepareArrayForTween(start, end, closed);
+      } else {
+        end = Util._prepareArrayForTween(end, start, closed);
+      }
+    }
+
+    const colorStops = key.endsWith('ColorStops');
+    for (let n = 0; n < len; n++) {
+      if (colorStops && n % 2 === 1) {
+        const startRGBA = colorToRGBA(start[n]);
+        start[n] = startRGBA;
+        diff.push(colorDiff(startRGBA, colorToRGBA(end[n])));
+      } else {
+        diff.push((end[n] || 0) - (start[n] || 0));
+      }
+    }
+  } else if (colorAttrs.indexOf(key) !== -1) {
+    // colors are interpolated as RGBA, so, as for arrays, the colors the
+    // user asked for are restored when the tween ends
+    trueStart = start;
+    trueEnd = end;
+    start = colorToRGBA(start);
+    diff = colorDiff(start, colorToRGBA(end));
+  } else {
+    diff = end - start;
+  }
+  return { start, diff, end, trueEnd, trueStart };
+}
+
+type DisplacedOwners = Record<string, { tweenId: number; attr: unknown }>;
 
 class TweenEngine {
   prop: string;
@@ -242,164 +299,85 @@ export class Tween {
   onUpdate: Function | undefined;
 
   constructor(config: TweenConfig) {
-    const that = this,
-      node = config.node as any,
-      nodeId = node._id,
-      easing = config.easing || Easings.Linear,
-      yoyo = !!config.yoyo;
-    let duration, key;
-
-    if (typeof config.duration === 'undefined') {
-      duration = 0.3;
-    } else if (config.duration === 0) {
-      // zero is bad value for duration
-      duration = 0.001;
-    } else {
-      duration = config.duration;
-    }
+    const { node, duration = 0.3 } = config;
+    const nodeId = node._id;
     this.node = node;
     this._id = idCounter++;
 
     const layers =
       node.getLayer() ||
-      (node instanceof Konva['Stage'] ? node.getLayers() : null);
+      (node instanceof Konva['Stage'] ? (node as Stage).getLayers() : null);
     if (!layers) {
       Util.error(
         'Tween constructor have `node` that is not in a layer. Please add node into layer first.'
       );
     }
-    this.anim = new Animation(function () {
-      that.tween.onEnterFrame();
-    }, layers);
-
+    this.anim = new Animation(() => this.tween.onEnterFrame(), layers);
     this.tween = new TweenEngine(
-      key,
-      function (i) {
-        that._tweenFunc(i);
-      },
-      easing,
+      undefined,
+      (i) => this._tweenFunc(i),
+      config.easing || Easings.Linear,
       0,
       1,
-      duration * 1000,
-      yoyo
+      duration === 0 ? 1 : duration * 1000,
+      !!config.yoyo
     );
-
     this._addListeners();
 
-    // init attrs map
-    if (!Tween.attrs[nodeId]) {
-      Tween.attrs[nodeId] = {};
-    }
-    if (!Tween.attrs[nodeId][this._id]) {
-      Tween.attrs[nodeId][this._id] = {};
-    }
-    // init tweens map
-    if (!Tween.tweens[nodeId]) {
-      Tween.tweens[nodeId] = {};
-    }
-
-    for (key in config) {
-      if (blacklist[key] === undefined) {
-        this._addAttr(key, config[key]);
+    const byTween = (Tween.attrs[nodeId] ??= {});
+    const owners = (Tween.tweens[nodeId] ??= {});
+    const attrs = (byTween[this._id] = {});
+    const displaced: DisplacedOwners = {};
+    try {
+      for (const key in config) {
+        if (blacklist[key] === undefined) {
+          this._addAttr(key, config[key], displaced);
+        }
       }
+      this.reset();
+
+      // The initial reset must not invoke the caller's callbacks.
+      this.onFinish = config.onFinish;
+      this.onReset = config.onReset;
+      this.onUpdate = config.onUpdate;
+    } catch (error) {
+      // Initial setters and easing functions can create or destroy other
+      // tweens. Restore only an owner that survived and was not superseded.
+      for (const key in displaced) {
+        const { tweenId, attr } = displaced[key];
+        if (byTween[tweenId] && owners[key] === this._id) {
+          byTween[tweenId][key] = attr;
+          owners[key] = tweenId;
+          delete attrs[key];
+        }
+      }
+      this.destroy();
+      throw error;
     }
-
-    this.reset();
-
-    // callbacks
-    this.onFinish = config.onFinish;
-    this.onReset = config.onReset;
-    this.onUpdate = config.onUpdate;
   }
-  _addAttr(key, end) {
+  _addAttr(key, end, displaced?: DisplacedOwners) {
     // a component attribute ({x, y} of scale, offset, a gradient point...)
     // is tweened through its components: scale -> scaleX, scaleY
     if (Util._isPlainObject(end)) {
       for (const component in end) {
-        this._addAttr(key + Util._capitalize(component), end[component]);
+        this._addAttr(
+          key + Util._capitalize(component),
+          end[component],
+          displaced
+        );
       }
       return;
     }
-    const node = this.node,
-      nodeId = node._id;
-    let diff, len, trueEnd, trueStart;
-
-    // remove conflict from tween map if it exists
+    const attr = prepareTweenAttr(this.node, key, end);
+    const nodeId = this.node._id;
+    const byTween = Tween.attrs[nodeId];
     const tweenId = Tween.tweens[nodeId][key];
-
-    if (tweenId !== undefined) {
-      delete Tween.attrs[nodeId][tweenId][key];
+    if (tweenId !== undefined && tweenId !== this._id) {
+      const previous = byTween[tweenId];
+      if (displaced) displaced[key] = { tweenId, attr: previous[key] };
+      delete previous[key];
     }
-
-    // add to tween map
-    let start = node.getAttr(key);
-
-    if (Util._isArray(end) || Util._isArray(start)) {
-      diff = [];
-      // only normalized arrays are interpolated, so the values the user asked
-      // for are restored when the tween ends
-      trueStart = start;
-      trueEnd = end;
-      // an attribute the node does not have yet starts from zeros, a scalar
-      // side tweens every entry. A copy of start, as the colour stops are
-      // replaced by RGBA objects below
-      start = Util._isArray(start)
-        ? start.slice()
-        : new Array(end.length).fill(start || 0);
-      if (!Util._isArray(end)) {
-        end = new Array(start.length).fill(end);
-      }
-      len = Math.max(end.length, start.length);
-
-      if (key === 'points' && end.length !== start.length) {
-        // before tweening points we need to make sure that start.length === end.length
-        // Util._prepareArrayForTween thinking that end.length > start.length
-        if (end.length > start.length) {
-          // so in this case we will increase number of starting points
-          start = Util._prepareArrayForTween(
-            start,
-            end,
-            (node as Line).closed()
-          );
-        } else {
-          // in this case we will increase number of eding points
-          end = Util._prepareArrayForTween(end, start, (node as Line).closed());
-        }
-      }
-
-      if (key.endsWith('ColorStops')) {
-        for (let n = 0; n < len; n++) {
-          if (n % 2 === 0) {
-            diff.push((end[n] || 0) - (start[n] || 0));
-          } else {
-            const startRGBA = colorToRGBA(start[n]);
-            start[n] = startRGBA;
-            diff.push(colorDiff(startRGBA, colorToRGBA(end[n])));
-          }
-        }
-      } else {
-        for (let n = 0; n < len; n++) {
-          diff.push((end[n] || 0) - (start[n] || 0));
-        }
-      }
-    } else if (colorAttrs.indexOf(key) !== -1) {
-      // colors are interpolated as RGBA, so, as for arrays, the colors the
-      // user asked for are restored when the tween ends
-      trueStart = start;
-      trueEnd = end;
-      start = colorToRGBA(start);
-      diff = colorDiff(start, colorToRGBA(end));
-    } else {
-      diff = end - start;
-    }
-
-    Tween.attrs[nodeId][this._id][key] = {
-      start: start,
-      diff: diff,
-      end: end,
-      trueEnd: trueEnd,
-      trueStart: trueStart,
-    };
+    byTween[this._id][key] = attr;
     Tween.tweens[nodeId][key] = this._id;
   }
   _tweenFunc(i) {
@@ -544,35 +522,27 @@ export class Tween {
    * @name Konva.Tween#destroy
    */
   destroy() {
-    const nodeId = this.node._id,
-      thisId = this._id,
-      owned = Tween.attrs[nodeId]?.[thisId],
-      owners = Tween.tweens[nodeId];
-
     this.pause();
+    const nodeId = this.node._id;
+    const byTween = Tween.attrs[nodeId];
+    const attrs = byTween?.[this._id];
+    if (!attrs) return;
 
-    if (this.anim) {
-      this.anim.stop();
+    const owners = Tween.tweens[nodeId];
+    for (const key in attrs) {
+      delete owners[key];
     }
-
-    // release only the attributes this tween still owns, other tweens on
-    // the node keep theirs (nothing left to do when destroyed twice)
-    if (owned) {
-      if (owners) {
-        for (const key in owned) {
-          delete owners[key];
-        }
-        if (Object.keys(owners).length === 0) {
-          delete Tween.tweens[nodeId];
-        }
-      }
-      delete Tween.attrs[nodeId][thisId];
-      if (Object.keys(Tween.attrs[nodeId]).length === 0) {
-        delete Tween.attrs[nodeId];
-      }
-    }
+    delete byTween[this._id];
+    if (owners && !Object.keys(owners).length) delete Tween.tweens[nodeId];
+    if (!Object.keys(byTween).length) delete Tween.attrs[nodeId];
   }
 }
+
+// Destroy listeners may still finish or reset a paused tween.
+Node._releaseTweenData = (nodeId) => {
+  delete Tween.attrs[nodeId];
+  delete Tween.tweens[nodeId];
+};
 
 /**
  * Tween node properties. Shorter usage of {@link Konva.Tween} object.

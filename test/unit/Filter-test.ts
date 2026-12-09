@@ -155,6 +155,17 @@ describe('Filter', function () {
     });
   });
 
+  it('Contrast clips RGB at both ends and preserves alpha', function () {
+    const context = Konva.Util.createCanvasElement().getContext('2d')!;
+    const image = context.createImageData(1, 1, {
+      pixelFormat: 'rgba-float16',
+    });
+    image.data.set([16, 240, 240, 1]);
+    const node = new Konva.Group({ contrast: 100 });
+    Konva.Filters.Contrast.call(node, image);
+    assert.deepEqual(Array.from(image.data), [0, 255, 255, 1]);
+  });
+
   // Contrast filter comparison
   it('native CSS contrast vs Konva contrast comparison', function (done) {
     loadImage('darth-vader.jpg', (imageObj) => {
@@ -525,17 +536,33 @@ describe('Filter', function () {
   });
 
   it('HSL and HSV hue wraps around below -360 and above 360', function () {
-    [Konva.Filters.HSL, Konva.Filters.HSV].forEach((filter) => {
-      var results = [-400, -40, 320, 680].map((hue) => {
-        var rect = new Konva.Rect({ width: 4, height: 4, fill: '#8040c0' });
-        rect.cache();
-        rect.filters([filter]);
-        rect.hue(hue);
-        var canvas = rect._getCachedSceneCanvas();
-        return Array.from(canvas.getContext().getImageData(1, 1, 1, 1).data);
+    for (const [filter, expected] of [
+      [Konva.Filters.HSL, [195, 88, 173, 255]],
+      [Konva.Filters.HSV, [137, 47, 118, 255]],
+    ] as const) {
+      const rect = new Konva.Rect({
+        width: 4,
+        height: 4,
+        fill: '#8040c0',
+        saturation: 0.2,
+        luminance: 0.25,
+        value: -0.25,
+        filters: [filter],
       });
-      results.forEach((pixel) => assert.deepEqual(pixel, results[0]));
-    });
+      try {
+        rect.cache();
+        for (const hue of [-400, -40, 320, 680]) {
+          rect.hue(hue);
+          const data = rect
+            .toCanvas()
+            .getContext('2d')!
+            .getImageData(1, 1, 1, 1);
+          assert.deepEqual(Array.from(data.data), expected);
+        }
+      } finally {
+        rect.destroy();
+      }
+    }
   });
 });
 
@@ -683,6 +710,24 @@ describe('Filter', function () {
     return data;
   }
 
+  it('Enhance stretches and compresses each channel independently', function () {
+    const rect = new Konva.Rect();
+    try {
+      for (const [amount, expected] of [
+        [1, [0, 100, 255, 37, 255, 100, 0, 190]],
+        [-1, [50, 128, 160, 37, 50, 128, 160, 190]],
+      ] as const) {
+        const image = pixels([20, 100, 220, 37], 2, 1);
+        image.data.set([80, 100, 100, 190], 4);
+        rect.enhance(amount);
+        Konva.Filters.Enhance.call(rect, image);
+        assert.deepEqual(Array.from(image.data), expected);
+      }
+    } finally {
+      rect.destroy();
+    }
+  });
+
   it('Brightness defaults to identity and keeps an explicit zero', function () {
     const rect = new Konva.Rect();
     try {
@@ -731,7 +776,31 @@ describe('Filter', function () {
     }
   });
 
-  it('Kaleidoscope renders equivalent angles identically', function () {
+  it('Mask feathers a foreground stripe at the image edge and around a hole', function () {
+    const group = new Konva.Group({ filters: [Konva.Filters.Mask] });
+    group.add(
+      new Konva.Rect({ width: 11, height: 9, fill: 'white' }),
+      new Konva.Rect({ x: 2, width: 7, height: 9, fill: 'red' }),
+      new Konva.Rect({ x: 5, y: 4, width: 1, height: 1, fill: 'white' })
+    );
+    try {
+      group.cache({ pixelRatio: 1 });
+      const ctx = group.toCanvas({ pixelRatio: 1 }).getContext('2d')!;
+      const alphaRow = (y: number) =>
+        Array.from(ctx.getImageData(0, y, 11, 1).data).filter(
+          (_, i) => i % 4 === 3
+        );
+      assert.deepEqual(alphaRow(0), [0, 0, 28, 57, 85, 85, 85, 57, 28, 0, 0]);
+      assert.deepEqual(
+        alphaRow(4),
+        [0, 0, 57, 142, 198, 227, 198, 142, 57, 0, 0]
+      );
+    } finally {
+      group.destroy();
+    }
+  });
+
+  it('Kaleidoscope wraps angles and caps power at the smallest usable section', function () {
     const rect = new Konva.Rect({
       width: 64,
       height: 64,
@@ -742,12 +811,15 @@ describe('Filter', function () {
     });
     try {
       rect.cache({ pixelRatio: 1 });
-      const render = (angle: number) => {
+      const render = (angle: number, power = 2) => {
         rect.kaleidoscopeAngle(angle);
+        rect.kaleidoscopePower(power);
         return rect.toCanvas().getContext('2d')!.getImageData(0, 0, 64, 64)
           .data;
       };
       const expected = render(315);
+      assert.notDeepEqual(render(315, 1), expected);
+      assert.deepEqual(render(315, 1024), expected);
       for (const angle of [-405, -45, 675]) {
         const actual = render(angle);
         assert.isTrue(

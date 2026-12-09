@@ -2443,6 +2443,13 @@ describe('Text layout', function () {
     return lines;
   }
 
+  it('a fitting justified line measures its displayed text without outer spaces', function () {
+    const text = new Konva.Text({ text: 'AV', width: 200, align: 'justify' });
+    const width = text.getTextWidth();
+    text.text('  AV  ');
+    assert.equal(text.getTextWidth(), width);
+  });
+
   it('fitting paragraphs and empty paragraphs have no ellipsis', function () {
     const text = new Konva.Text({
       text: 'hello\n\nworld',

@@ -2078,39 +2078,35 @@ describe('Node', function () {
   });
 
   // ======================================================
-  it('should not skip listeners when array is mutated during dispatch', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    var circle = new Konva.Circle({
-      x: stage.width() / 2,
-      y: stage.height() / 2,
-      radius: 70,
-      fill: 'green',
-    });
-    stage.add(layer);
-    layer.add(circle);
+  it('fires original listeners once when a handler removes and re-adds itself', function () {
+    const group = new Konva.Group();
+    const calls: string[] = [];
+    function first() {
+      calls.push('first');
+      group.off('custom', first);
+      group.on('custom', first);
+    }
+    group.on('custom', first);
+    group.on('custom', () => calls.push('second'));
 
-    var handlerACalled = false;
-    var handlerBCalled = false;
+    group.fire('custom');
+    group.fire('custom');
+    assert.deepEqual(calls, ['first', 'second', 'second', 'first']);
+  });
 
-    // Handler A removes itself and re-adds, simulating react-konva reconciliation
-    var handlerA = function () {
-      handlerACalled = true;
-      circle.off('custom', handlerA);
-      circle.on('custom', handlerA);
-    };
-
-    var handlerB = function () {
-      handlerBCalled = true;
-    };
-
-    circle.on('custom', handlerA);
-    circle.on('custom', handlerB);
-
-    circle.fire('custom');
-
-    assert.equal(handlerACalled, true, 'handler A should have been called');
-    assert.equal(handlerBCalled, true, 'handler B should have been called');
+  it('an appended listener participates in nested and current dispatch', function () {
+    const group = new Konva.Group();
+    const calls: string[] = [];
+    function first() {
+      calls.push('first');
+      group.off('custom', first);
+      group.on('custom', () => calls.push('replacement'));
+      group.on('custom', () => calls.push('appended'));
+      group.fire('custom');
+    }
+    group.on('custom', first);
+    group.fire('custom');
+    assert.deepEqual(calls, ['first', 'replacement', 'appended', 'appended']);
   });
 
   // ======================================================
@@ -4055,6 +4051,22 @@ describe('Node', function () {
     assert.equal(rect.getAbsolutePosition().x, 100);
   });
 
+  it('setAttrs uses named setters independently of a setAttr override', function () {
+    class CustomGroup extends Konva.Group {
+      setWeight(value: number) {
+        this.x(value * 2);
+      }
+    }
+    const group = new CustomGroup({ weight: 3 });
+    assert.equal(group.x(), 6);
+    group.setAttr = () => {
+      throw new Error('single attribute setter');
+    };
+    group.setAttrs({ weight: 5, label: 'test' });
+    assert.equal(group.x(), 10);
+    assert.equal(group.getAttr('label'), 'test');
+  });
+
   it('toObject() serializes frozen attributes', function () {
     var rect = new Konva.Rect({
       dash: Object.freeze([5, 5]),
@@ -4123,17 +4135,29 @@ describe('Node', function () {
     assert.deepEqual(events, ['rect', 'group']);
   });
 
-  it('a prototype listener added after an instance fired the event is picked up', function () {
-    class MyShape extends Konva.Shape {}
-    var shape = new MyShape();
-    shape.fire('customChange');
+  it('dispatches current prototype listeners once, from subclass to base', function () {
+    class Base extends Konva.Group {}
+    class Child extends Base {}
+    class Grandchild extends Child {}
+    const node = new Grandchild();
+    const calls: string[] = [];
+    node.on('custom', () => calls.push('instance'));
+    node.fire('custom');
+    Child.prototype.on('custom', () => calls.push('child'));
+    Base.prototype.on('custom', () => calls.push('base'));
+    node.fire('custom');
+    Child.prototype.off('custom');
+    node.fire('custom');
+    new Konva.Group().fire('custom');
 
-    var calls = 0;
-    MyShape.prototype.on('customChange', () => calls++);
-    shape.fire('customChange');
-    assert.equal(calls, 1);
-    assert.isTrue(MyShape.prototype.hasOwnProperty('eventListeners'));
-    assert.isUndefined(Konva.Shape.prototype.eventListeners.customChange);
+    assert.deepEqual(calls, [
+      'instance',
+      'child',
+      'base',
+      'instance',
+      'base',
+      'instance',
+    ]);
   });
 
   it('startDrag() on a node outside of a stage is a no-op', function () {

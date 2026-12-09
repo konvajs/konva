@@ -626,15 +626,12 @@ export class Text extends Shape<TextConfig> {
       normalizeFontFamily(this.fontFamily())
     );
   }
-  _addTextLine(line: string) {
-    const align = this.align();
-    if (align === JUSTIFY) {
-      line = line.trim();
-    }
-    const width = this._getTextWidth(line);
+  _addTextLine(line: string, measuredWidth?: number) {
+    const text = this.align() === JUSTIFY ? line.trim() : line;
+    const width = text === line ? measuredWidth : undefined;
     return this.textArr.push({
-      text: line,
-      width: width,
+      text,
+      width: width ?? this._getTextWidth(text),
       lastInParagraph: false,
     });
   }
@@ -686,9 +683,8 @@ export class Text extends Shape<TextConfig> {
       ? this._getTextWidth(ELLIPSIS)
       : 0;
     for (let i = 0, max = lines.length; i < max; ++i) {
-      let line = lines[i];
-
-      let lineWidth = this._getTextWidth(line);
+      const line = lines[i];
+      const lineWidth = this._getTextWidth(line);
       if (fixedWidth && lineWidth > maxWidth) {
         /*
          * if width is fixed and line does not fit entirely
@@ -812,7 +808,7 @@ export class Text extends Shape<TextConfig> {
         }
       } else {
         // element width is automatically adjusted to max line width
-        this._addTextLine(line);
+        this._addTextLine(line, lineWidth);
         currentHeightPx += lineHeightPx;
         if (
           fixedHeight &&

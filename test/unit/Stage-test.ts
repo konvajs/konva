@@ -913,6 +913,30 @@ describe('Stage', function () {
     stage.add(layer1, layer2, layer3);
     assert.equal(stage.getLayers().length, 3, 'stage has exactly three layers');
   });
+
+  for (const event of ['add', 'draw']) {
+    it(`a layer moved during ${event} keeps its new stage's canvas size and container`, function () {
+      const source = addStage({ width: 20 });
+      const destination = addStage({ width: 40 });
+      const layer = new Konva.Layer();
+      const move = () => {
+        if (layer.getStage() === source) layer.moveTo(destination);
+      };
+      if (event === 'add') source.on('add', move);
+      else layer.on('draw', move);
+      source.add(layer);
+
+      const canvas = layer.getCanvas();
+      assert.strictEqual(layer.getStage(), destination);
+      assert.equal(canvas.width, 40 * canvas.pixelRatio);
+      if (isBrowser) {
+        assert.strictEqual(
+          layer.getNativeCanvasElement().parentNode,
+          destination.content
+        );
+      }
+    });
+  }
   // ======================================================
   it('test drag and click', function () {
     var stage = addStage();

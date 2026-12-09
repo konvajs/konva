@@ -211,10 +211,8 @@ export class Stage extends Container<Layer, StageConfig> {
   }
 
   _validateAdd(child) {
-    const isLayer = child.getType() === 'Layer';
-    const isFastLayer = child.getType() === 'FastLayer';
-    const valid = isLayer || isFastLayer;
-    if (!valid) {
+    const type = child.getType();
+    if (type !== 'Layer' && type !== 'FastLayer') {
       Util.throw('You may only add layers to the stage.');
     }
   }
@@ -443,6 +441,8 @@ export class Stage extends Container<Layer, StageConfig> {
       return this;
     }
     super.add(layer);
+    // An add or draw listener can transfer the layer to another stage.
+    if (layer.getStage() !== this) return this;
 
     const length = this.children.length;
     if (length > MAX_LAYERS_NUMBER) {
@@ -457,7 +457,7 @@ export class Stage extends Container<Layer, StageConfig> {
     // draw layer and append canvas to container
     layer.draw();
 
-    if (Konva.isBrowser) {
+    if (Konva.isBrowser && layer.getStage() === this) {
       this.content.appendChild(layer.canvas._canvas);
     }
 

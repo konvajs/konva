@@ -300,8 +300,7 @@ export class Transform {
 }
 
 // CONSTANTS
-const OBJECT_ARRAY = '[object Array]',
-  OBJECT_NUMBER = '[object Number]',
+const OBJECT_NUMBER = '[object Number]',
   OBJECT_STRING = '[object String]',
   OBJECT_BOOLEAN = '[object Boolean]',
   PI_OVER_DEG180 = Math.PI / 180,
@@ -478,7 +477,6 @@ const requestFrame = (win: any, f: Function) => {
     setTimeout(f, 16); // 60fps ≈ 16.67ms per frame
   }
 };
-const capitalizeCache = new Map<string, string>();
 
 // the common ancestor of every typed array
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray#description
@@ -547,15 +545,13 @@ export const Util = {
   _isElement(obj: any): obj is Element {
     return !!(obj && obj.nodeType == 1);
   },
-  _isFunction(obj: any) {
-    return !!(obj && obj.constructor && obj.call && obj.apply);
+  _isFunction(obj: unknown): obj is Function {
+    return typeof obj === 'function';
   },
   _isPlainObject(obj: any) {
     return !!obj && obj.constructor === Object;
   },
-  _isArray(obj: any): obj is Array<any> {
-    return Object.prototype.toString.call(obj) === OBJECT_ARRAY;
-  },
+  _isArray: Array.isArray,
   _isNumber(obj: any): obj is number {
     return (
       Object.prototype.toString.call(obj) === OBJECT_NUMBER &&
@@ -1037,13 +1033,8 @@ export const Util = {
   _getRotation(radians: number) {
     return Konva.angleDeg ? Util.radToDeg(radians) : radians;
   },
-  // Memoized — called per-attr per setAttrs; input vocabulary is bounded.
   _capitalize(str: string) {
-    const cached = capitalizeCache.get(str);
-    if (cached !== undefined) return cached;
-    const out = str.charAt(0).toUpperCase() + str.slice(1);
-    capitalizeCache.set(str, out);
-    return out;
+    return str.charAt(0).toUpperCase() + str.slice(1);
   },
   throw(str: string): never {
     throw new Error(KONVA_ERROR + str);

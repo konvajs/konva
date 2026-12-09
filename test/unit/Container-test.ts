@@ -2166,6 +2166,20 @@ describe('Container', function () {
       'layer has exactly three children'
     );
   });
+  it('keeps a child in one container when it is moved during add', function () {
+    const source = new Konva.Group();
+    const destination = new Konva.Group();
+    const child = new Konva.Group();
+    child.on('absoluteTransformChange', () => {
+      if (child.getParent() === source) child.moveTo(destination);
+    });
+
+    source.add(child);
+    assert.isEmpty(source.getChildren());
+    assert.deepEqual(destination.getChildren(), [child]);
+    assert.strictEqual(child.getParent(), destination);
+  });
+
   it('getClientRect - adding a zero bounds shape should result in zero bounds', function () {
     var stage = addStage();
     var layer = new Konva.Layer();

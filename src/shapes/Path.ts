@@ -482,42 +482,8 @@ export class Path extends Shape<PathConfig> {
       return [];
     }
 
-    // command string
-    let cs = data;
-
-    // command chars
-    const cc = [
-      'm',
-      'M',
-      'l',
-      'L',
-      'v',
-      'V',
-      'h',
-      'H',
-      'z',
-      'Z',
-      'c',
-      'C',
-      'q',
-      'Q',
-      't',
-      'T',
-      's',
-      'S',
-      'a',
-      'A',
-    ];
-    // convert white spaces to commas
-    cs = cs.replace(new RegExp(' ', 'g'), ',');
-    // create pipes so that we can split the data
-    for (let n = 0; n < cc.length; n++) {
-      cs = cs.replace(new RegExp(cc[n], 'g'), '|' + cc[n]);
-    }
-    // create array
-    const arr = cs.split('|');
+    const commands = data.replace(/[mlhvcsqtaz]/gi, '|$&').split('|');
     const ca: PathSegment[] = [];
-    const coords: string[] = [];
     // init context point
     let cpx = 0;
     let cpy = 0;
@@ -525,24 +491,17 @@ export class Path extends Shape<PathConfig> {
     let spx = 0;
     let spy = 0;
 
-    const re = /([-+]?((\d+\.\d+)|((\d+)|(\.\d+)))(?:e[-+]?\d+)?)/gi;
-    let match;
-    for (let n = 1; n < arr.length; n++) {
-      let str = arr[n];
-      let c = str.charAt(0);
-      str = str.slice(1);
-
-      coords.length = 0;
-      while ((match = re.exec(str))) {
-        coords.push(match[0]);
-      }
-
+    const number = /[-+]?(?:\d*\.\d+|\d+)(?:e[-+]?\d+)?/gi;
+    for (let n = 1; n < commands.length; n++) {
+      let c = commands[n].charAt(0);
+      const params = commands[n].slice(1);
       const p: number[] = [];
       // Track param position for A/a commands: 0..6 => rx, ry, psi, fa, fs, x, y
       let arcParamIndex = c === 'A' || c === 'a' ? 0 : -1;
 
-      for (let j = 0, jlen = coords.length; j < jlen; j++) {
-        let token = coords[j];
+      let match;
+      while ((match = number.exec(params))) {
+        let token = match[0];
         // SVGO merges the arc flags with the number that follows them:
         // "01.5.5" is fa=0 fs=1 x=.5 y=.5
         while (

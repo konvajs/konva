@@ -3,6 +3,7 @@ import { Util } from '../Util.ts';
 import type { ShapeConfig } from '../Shape.ts';
 import { Shape } from '../Shape.ts';
 import { Group } from '../Group.ts';
+import type { Node } from '../Node.ts';
 import type { Context } from '../Context.ts';
 import type { ContainerConfig } from '../Container.ts';
 import {
@@ -33,6 +34,10 @@ const ATTR_CHANGE_LIST = [
   RIGHT = 'right',
   DOWN = 'down',
   LEFT = 'left';
+
+function syncLabel(this: Node) {
+  if (this.parent instanceof Label) this.parent._sync();
+}
 
 /**
  * Label constructor.&nbsp; Labels are groups that contain a Text and Tag shape
@@ -75,10 +80,9 @@ const ATTR_CHANGE_LIST = [
 export class Label extends Group {
   constructor(config?: LabelConfig) {
     super(config);
-    this._sync = this._sync.bind(this);
     this.on('add.konva', function (evt) {
-      // re-adding the same child must not stack another listener
-      evt.child!.off(CHANGE_EVENTS, this._sync).on(CHANGE_EVENTS, this._sync);
+      // A child can move through several labels during its lifetime.
+      evt.child!.off(CHANGE_EVENTS, syncLabel).on(CHANGE_EVENTS, syncLabel);
       this._sync();
     });
   }
@@ -92,7 +96,7 @@ export class Label extends Group {
    * label.getText().fill('red')
    */
   getText() {
-    return this.find<Text>('Text')[0];
+    return this.findOne<Text>('Text')!;
   }
   /**
    * get Tag shape for the label.  You need to access the Tag shape in order to update
@@ -101,7 +105,7 @@ export class Label extends Group {
    * @method
    */
   getTag() {
-    return this.find('Tag')[0] as Tag;
+    return this.findOne<Tag>('Tag')!;
   }
   getWidth() {
     return this.getText().width();
@@ -110,56 +114,34 @@ export class Label extends Group {
     return this.getText().height();
   }
   _sync() {
-    let text = this.getText(),
-      tag = this.getTag(),
-      width,
-      height,
-      pointerDirection,
-      pointerWidth,
-      x,
-      y,
-      pointerHeight;
+    const text = this.getText();
+    const tag = this.getTag();
+    if (!text || !tag) return;
 
-    if (text && tag) {
-      width = text.width();
-      height = text.height();
-      pointerDirection = tag.pointerDirection();
-      pointerWidth = tag.pointerWidth();
-      pointerHeight = tag.pointerHeight();
-      x = 0;
-      y = 0;
-
-      switch (pointerDirection) {
-        case UP:
-          x = width / 2;
-          y = -1 * pointerHeight;
-          break;
-        case RIGHT:
-          x = width + pointerWidth;
-          y = height / 2;
-          break;
-        case DOWN:
-          x = width / 2;
-          y = height + pointerHeight;
-          break;
-        case LEFT:
-          x = -1 * pointerWidth;
-          y = height / 2;
-          break;
-      }
-
-      tag.setAttrs({
-        x: -1 * x,
-        y: -1 * y,
-        width: width,
-        height: height,
-      });
-
-      text.setAttrs({
-        x: -1 * x,
-        y: -1 * y,
-      });
+    const width = text.width();
+    const height = text.height();
+    let x = 0;
+    let y = 0;
+    switch (tag.pointerDirection()) {
+      case UP:
+        x = width / 2;
+        y = -tag.pointerHeight();
+        break;
+      case RIGHT:
+        x = width + tag.pointerWidth();
+        y = height / 2;
+        break;
+      case DOWN:
+        x = width / 2;
+        y = height + tag.pointerHeight();
+        break;
+      case LEFT:
+        x = -tag.pointerWidth();
+        y = height / 2;
+        break;
     }
+    tag.setAttrs({ x: -x, y: -y, width, height });
+    text.setAttrs({ x: -x, y: -y });
   }
 }
 

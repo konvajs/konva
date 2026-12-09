@@ -15,6 +15,44 @@ import {
 } from './test-utils.ts';
 
 describe('Layer', function () {
+  it('keeps displayed canvases and hit order in sync when layers move', function () {
+    const stage = addStage();
+    const layers = ['red', 'green', 'blue'].map((fill) => {
+      const layer = new Konva.Layer();
+      layer.add(new Konva.Rect({ width: 10, height: 10, fill }));
+      return layer;
+    });
+    const [red, green, blue] = layers;
+    stage.add(...layers);
+    stage.draw();
+
+    function checkOrder(...order: typeof layers) {
+      assert.strictEqual(
+        stage.getIntersection({ x: 5, y: 5 }),
+        order[2].children[0]
+      );
+      if (stage.content) {
+        const canvases = Array.from(stage.content.children);
+        assert.deepEqual(
+          canvases,
+          order.map((layer) => layer.getNativeCanvasElement())
+        );
+      }
+    }
+
+    red.moveToTop();
+    checkOrder(green, blue, red);
+    red.moveDown();
+    checkOrder(green, red, blue);
+    red.moveUp();
+    checkOrder(green, blue, red);
+    red.moveToBottom();
+    checkOrder(red, green, blue);
+    blue.setZIndex(1);
+    checkOrder(red, blue, green);
+    stage.destroy();
+  });
+
   // ======================================================
   it('width and height', function () {
     Konva.showWarnings = false;

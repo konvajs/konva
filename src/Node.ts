@@ -206,6 +206,7 @@ const ABSOLUTE_OPACITY = 'absoluteOpacity',
 let idCounter = 1;
 
 const WHITESPACE = /\s/;
+const NO_LISTENERS = Object.freeze([]);
 
 type SelectorMatch = (node: Node) => boolean;
 
@@ -264,6 +265,16 @@ export function _parseSelector(selector: string | Function): SelectorMatch {
     }
     return false;
   };
+}
+
+// Bulk and single updates both honor named setters on the node.
+function setNodeAttr(node: Node, key: string, value: any) {
+  const setter = node[SET + Util._capitalize(key)];
+  if (Util._isFunction(setter)) {
+    Reflect.apply(setter, node, [value]);
+  } else {
+    node._setAttr(key, value);
+  }
 }
 
 // create all the events here
@@ -334,7 +345,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   // canvases of cache(), see _getCanvasCache()
   _canvasCache: {
     scene: SceneCanvas;
-    filter: SceneCanvas;
+    filter?: SceneCanvas;
     hit: HitCanvas | null;
     hitConfig: { pixelRatio: number; width: number; height: number };
     x: number;
@@ -400,11 +411,9 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   _releaseCanvasCache() {
     const cache = this._canvasCache;
     if (cache) {
-      Util.releaseCanvas(
-        cache.scene._canvas,
-        cache.filter._canvas,
-        ...(cache.hit ? [cache.hit._canvas] : [])
-      );
+      for (const canvas of [cache.scene, cache.filter, cache.hit]) {
+        if (canvas) Util.releaseCanvas(canvas._canvas);
+      }
       this._canvasCache = null;
     }
   }
@@ -593,12 +602,6 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
         width: width,
         height: height,
       }),
-      cachedFilterCanvas = new SceneCanvas({
-        pixelRatio: pixelRatio,
-        width: 0,
-        height: 0,
-        willReadFrequently: true,
-      }),
       sceneContext = cachedSceneCanvas.getContext();
 
     cachedSceneCanvas.isCache = true;
@@ -607,8 +610,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     this._filterUpToDate = false;
 
     if (conf.imageSmoothingEnabled === false) {
-      cachedSceneCanvas.getContext()._context.imageSmoothingEnabled = false;
-      cachedFilterCanvas.getContext()._context.imageSmoothingEnabled = false;
+      sceneContext.imageSmoothingEnabled = false;
     }
 
     sceneContext.save();
@@ -646,7 +648,6 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
 
     this._canvasCache = {
       scene: cachedSceneCanvas,
-      filter: cachedFilterCanvas,
       // the hit canvas is built on demand (see _getCachedHitCanvas)
       hit: null,
       hitConfig: {
@@ -764,68 +765,56 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   _transformedRect(rect: IRect, top?: Node | null) {
     return this.getAbsoluteTransform(top)._getTransformedRect(rect);
   }
-  _drawCachedSceneCanvas(context: Context) {
-    context.save();
-    context._applyOpacity(this);
-    context._applyGlobalCompositeOperation(this);
-
-    const canvasCache = this._getCanvasCache()!;
-    context.translate(canvasCache.x, canvasCache.y);
-
-    const cacheCanvas = this._getCachedSceneCanvas();
-    const ratio = cacheCanvas.pixelRatio;
-
-    context.drawImage(
-      cacheCanvas._canvas,
-      0,
-      0,
-      cacheCanvas.width / ratio,
-      cacheCanvas.height / ratio
-    );
-    context.restore();
-  }
-  _drawCachedHitCanvas(context: Context, hitCanvas: HitCanvas) {
+  _drawCachedCanvas(context: Context, top?: Node, hitCanvas?: HitCanvas) {
+    const m = this.getAbsoluteTransform(top).getMatrix();
     const canvasCache = this._getCanvasCache()!;
     context.save();
-    context.translate(canvasCache.x, canvasCache.y);
-    context.drawImage(
-      hitCanvas._canvas,
-      0,
-      0,
-      hitCanvas.width / hitCanvas.pixelRatio,
-      hitCanvas.height / hitCanvas.pixelRatio
-    );
-    context.restore();
+    try {
+      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+      if (!hitCanvas) {
+        context._applyOpacity(this);
+        context._applyGlobalCompositeOperation(this);
+      }
+      context.translate(canvasCache.x, canvasCache.y);
+      const canvas = hitCanvas ?? this._getCachedSceneCanvas();
+      context.drawImage(
+        canvas._canvas,
+        0,
+        0,
+        canvas.width / canvas.pixelRatio,
+        canvas.height / canvas.pixelRatio
+      );
+    } finally {
+      context.restore();
+    }
   }
-  _getCachedSceneCanvas() {
-    let filters = this.filters(),
-      cachedCanvas = this._getCanvasCache()!,
-      sceneCanvas = cachedCanvas.scene as Canvas,
-      filterCanvas = cachedCanvas.filter as Canvas,
-      filterContext = filterCanvas.getContext(),
-      len,
-      imageData,
-      n,
-      filter;
-
-    if (!filters || filters.length === 0) {
+  _getCachedSceneCanvas(): Canvas {
+    const filters = this.filters();
+    const cachedCanvas = this._getCanvasCache()!;
+    const sceneCanvas = cachedCanvas.scene;
+    if (!filters?.length) {
       return sceneCanvas;
     }
 
-    if (this._filterUpToDate) {
-      return filterCanvas;
+    if (this._filterUpToDate && cachedCanvas.filter) {
+      return cachedCanvas.filter;
     }
 
+    const ratio = sceneCanvas.pixelRatio;
+    const filterCanvas = (cachedCanvas.filter ??= new SceneCanvas({
+      width: sceneCanvas._logicalWidth,
+      height: sceneCanvas._logicalHeight,
+      pixelRatio: ratio,
+      willReadFrequently: true,
+    }));
+    const filterContext = filterCanvas.getContext();
+    filterContext.imageSmoothingEnabled =
+      sceneCanvas.getContext().imageSmoothingEnabled;
     // node-canvas has no ctx.filter, so CSS filter strings take the fallback
     const useNativeOnly =
       'filter' in filterContext._context &&
       filters.every((filter) => typeof filter === 'string');
 
-    const ratio = sceneCanvas.pixelRatio;
-    filterCanvas.setSizeIfChanged(
-      sceneCanvas._logicalWidth,
-      sceneCanvas._logicalHeight
-    );
     if (useNativeOnly) {
       // Canvas filters use backing-pixel coordinates, independent of the CTM.
       // Scale length tokens, leaving colors, percentages and URL references alone.
@@ -852,7 +841,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
 
     try {
-      len = filters.length;
+      const len = filters.length;
       filterContext.clear();
 
       // copy cached canvas onto filter context
@@ -863,7 +852,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
         sceneCanvas.getWidth() / ratio,
         sceneCanvas.getHeight() / ratio
       );
-      imageData = filterContext.getImageData(
+      const imageData = filterContext.getImageData(
         0,
         0,
         filterCanvas.getWidth(),
@@ -871,8 +860,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       );
 
       // apply filters to filter context
-      for (n = 0; n < len; n++) {
-        filter = filters[n];
+      for (let n = 0; n < len; n++) {
+        let filter = filters[n];
         if (typeof filter === 'string') {
           filter = parseCSSFilters(filter);
         }
@@ -1027,33 +1016,20 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   }
   off(evtStr?: string, callback?: Function) {
     this._prepareListeners();
-    let events = (evtStr || '').split(SPACE),
-      len = events.length,
-      n,
-      t,
-      event,
-      parts,
-      baseEvent,
-      name;
-
     if (!evtStr) {
-      // remove all events
-      for (t in this.eventListeners) {
+      for (const t in this.eventListeners) {
         this._off(t);
       }
+      return this;
     }
-    for (n = 0; n < len; n++) {
-      event = events[n];
-      parts = event.split('.');
-      baseEvent = parts[0];
-      name = parts[1];
-
+    for (const event of evtStr.split(SPACE)) {
+      const [baseEvent, name] = event.split('.');
       if (baseEvent) {
         if (this.eventListeners[baseEvent]) {
           this._off(baseEvent, name, callback);
         }
       } else {
-        for (t in this.eventListeners) {
+        for (const t in this.eventListeners) {
           this._off(t, name, callback);
         }
       }
@@ -1146,6 +1122,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     // traversal must be cleared when removing a node
     this._clearCaches();
   }
+  static _releaseTweenData?: (nodeId: number) => void;
+
   /**
    * remove and destroy a node. Kill it and delete forever! You should not reuse node after destroy().
    * If the node is a container (Group, Stage or Layer) it will destroy all children too.
@@ -1162,6 +1140,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     PointerEvents.releaseCapturesOf(this);
     this.remove();
     this.clearCache();
+    Node._releaseTweenData?.(this._id);
     return this;
   }
   /**
@@ -1226,23 +1205,10 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * });
    */
   setAttrs(config?: Config) {
+    if (!config) return this;
     this._batchTransformChanges(() => {
-      let key, method;
-      if (!config) {
-        return this;
-      }
-      for (key in config) {
-        if (key === CHILDREN) {
-          continue;
-        }
-        method = SET + Util._capitalize(key);
-        // use setter if available
-        if (Util._isFunction(this[method])) {
-          this[method](config[key]);
-        } else {
-          // otherwise set directly
-          this._setAttr(key, config[key]);
-        }
+      for (const key in config) {
+        if (key !== CHILDREN) setNodeAttr(this, key, config[key]);
       }
     });
 
@@ -1345,39 +1311,19 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * @returns {Integer}
    */
   getAbsoluteZIndex() {
-    let depth = this.getDepth(),
-      that = this,
-      index = 0,
-      nodes,
-      len,
-      n,
-      child;
-
-    function addChildren(children) {
-      nodes = [];
-      len = children.length;
-      for (n = 0; n < len; n++) {
-        child = children[n];
-        index++;
-
-        if (child.nodeType !== SHAPE) {
-          nodes = nodes.concat(child.children);
-        }
-
-        if (child._id === that._id) {
-          n = len;
-        }
-      }
-
-      if (nodes.length > 0 && nodes[0].getDepth() <= depth) {
-        addChildren(nodes);
-      }
-    }
     const stage = this.getStage();
-    if (that.nodeType !== UPPER_STAGE && stage) {
-      addChildren(stage.children);
-    }
+    if (!stage || this.nodeType === UPPER_STAGE) return 0;
 
+    // Absolute indices count siblings across the whole stage, one depth at a time.
+    const parents: Container[] = [stage];
+    let index = 0;
+    for (const parent of parents) {
+      for (const child of parent.children) {
+        index++;
+        if (child === this) return index;
+        if (child.hasChildren()) parents.push(child as Container);
+      }
+    }
     return index;
   }
   /**
@@ -1482,15 +1428,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * node.getAbsolutePosition(stage)
    */
   getAbsolutePosition(top?: Node) {
-    const absoluteMatrix = this.getAbsoluteTransform(top).getMatrix(),
-      absoluteTransform = new Transform(),
-      offset = this.offset();
-
-    // clone the matrix array
-    absoluteTransform.m = absoluteMatrix.slice();
-    absoluteTransform.translate(offset.x, offset.y);
-
-    return absoluteTransform.getTranslation();
+    return this.getAbsoluteTransform(top).point(this.offset());
   }
   setAbsolutePosition(pos: Vector2d) {
     const { x, y, ...origTrans } = this._clearTransform();
@@ -2399,32 +2337,21 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
   }
   _off(type, name?, callback?) {
-    let evtListeners = this.eventListeners[type],
-      i,
-      evtName,
-      handler;
-
-    for (i = 0; i < evtListeners.length; i++) {
-      evtName = evtListeners[i].name;
-      handler = evtListeners[i].handler;
-
-      // the following two conditions must be true in order to remove a handler:
-      // 1) the current event name cannot be konva unless the event name is konva
-      //    this enables developers to force remove a konva specific listener for whatever reason
-      // 2) an event name is not specified, or if one is specified, it matches the current event name
+    const listeners = this.eventListeners[type];
+    let kept = 0;
+    for (const listener of listeners) {
+      // Unqualified off() leaves Konva's internal handlers in place.
       if (
-        (evtName !== 'konva' || name === 'konva') &&
-        (!name || evtName === name) &&
-        (!callback || callback === handler)
+        (listener.name === 'konva' && name !== 'konva') ||
+        (name && listener.name !== name) ||
+        (callback && listener.handler !== callback)
       ) {
-        evtListeners.splice(i, 1);
-        if (evtListeners.length === 0) {
-          delete this.eventListeners[type];
-          break;
-        }
-        i--;
+        listeners[kept++] = listener;
       }
     }
+    if (kept === listeners.length) return;
+    listeners.length = kept;
+    if (!kept) delete this.eventListeners[type];
   }
   _fireChangeEvent(attr, oldVal, newVal) {
     this._fire(attr + CHANGE, {
@@ -2523,14 +2450,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     attr: K,
     val: K extends keyof AttrConfig ? AttrConfig[K] : any
   ) {
-    const func = this[SET + Util._capitalize(attr as string)];
-
-    if (Util._isFunction(func)) {
-      func.call(this, val);
-    } else {
-      // otherwise set directly
-      this._setAttr(attr, val);
-    }
+    setNodeAttr(this, attr as string, val);
     return this;
   }
   _addSubtreeObserver(observer: SubtreeObserver) {
@@ -2625,34 +2545,20 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     const proto = Object.getPrototypeOf(this);
     let allListeners = Node.protoListenerMap.get(proto);
     if (!allListeners) {
-      allListeners = {};
+      // Cache registered listeners only. Custom event names can be unbounded.
+      allListeners = Object.create(null);
+      for (let obj = proto; obj; obj = Object.getPrototypeOf(obj)) {
+        if (!Object.prototype.hasOwnProperty.call(obj, 'eventListeners'))
+          continue;
+        for (const type of Object.keys(obj.eventListeners)) {
+          allListeners[type] = (allListeners[type] || []).concat(
+            obj.eventListeners[type]
+          );
+        }
+      }
       Node.protoListenerMap.set(proto, allListeners);
     }
-    let events = allListeners[eventType];
-    if (events === undefined) {
-      //recalculate cache
-      events = [];
-      // Dedupe across the prototype chain: subclasses without their own
-      // `eventListeners` inherit the parent's, so a single handler would
-      // otherwise be pushed once per chain level (Stage→Container→Node = 3x).
-      const seen = new Set();
-      let obj = Object.getPrototypeOf(this);
-      while (obj) {
-        const hierarchyEvents = obj.eventListeners?.[eventType] ?? [];
-        for (let i = 0; i < hierarchyEvents.length; i++) {
-          const entry = hierarchyEvents[i];
-          if (!seen.has(entry)) {
-            seen.add(entry);
-            events.push(entry);
-          }
-        }
-        obj = Object.getPrototypeOf(obj);
-      }
-      // update cache
-      allListeners[eventType] = events;
-    }
-
-    return events;
+    return allListeners[eventType] ?? NO_LISTENERS;
   }
   _fire(eventType, evt) {
     evt = evt || {};
@@ -2660,31 +2566,22 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     evt.type = eventType;
 
     const topListeners = this._getProtoListeners(eventType);
-    if (topListeners) {
-      // The list is rebuilt when a prototype gains a listener, so no
-      // defensive .slice() needed (hot path: every *Change).
-      for (let i = 0; i < topListeners.length; i++) {
-        topListeners[i].handler.call(this, evt);
-      }
+    for (let i = 0; i < topListeners.length; i++) {
+      topListeners[i].handler.call(this, evt);
     }
 
-    // snapshot prevents skipping listeners when a handler mutates the array
-    // (e.g. off + on for the same event), but we also need to fire listeners
-    // added during dispatch (e.g. draggable(true) inside mousedown)
-    const selfListeners = this.eventListeners[eventType];
-    if (selfListeners) {
-      const list = selfListeners.slice();
-      const origLen = list.length;
-      for (let i = 0; i < list.length; i++) {
-        list[i].handler.call(this, evt);
-      }
-      // fire any listeners appended during dispatch
-      const liveListeners = this.eventListeners[eventType];
-      if (liveListeners) {
-        for (let i = origLen; i < liveListeners.length; i++) {
-          liveListeners[i].handler.call(this, evt);
-        }
-      }
+    const listeners = this.eventListeners[eventType];
+    if (!listeners) return;
+    // A snapshot protects the remaining original handlers when one calls off().
+    const length = listeners.length;
+    const original = length > 1 ? listeners.slice() : listeners;
+    for (let i = 0; i < length; i++) {
+      original[i].handler.call(this, evt);
+    }
+    // Enabling dragging during mousedown appends a handler for this gesture.
+    const live = this.eventListeners[eventType];
+    for (let i = length; live && i < live.length; i++) {
+      live[i].handler.call(this, evt);
     }
   }
   /**
