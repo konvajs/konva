@@ -490,6 +490,10 @@ export class Path extends Shape<PathConfig> {
     // start of the current subpath: where z draws back to
     let spx = 0;
     let spy = 0;
+    // ca.length when an arc between coincident points was omitted, so that an
+    // S or T right after it does not reflect the control point of the segment
+    // before the arc
+    let omittedArcAt = -1;
 
     const number = /[-+]?(?:\d*\.\d+|\d+)(?:e[-+]?\d+)?/gi;
     for (let n = 1; n < commands.length; n++) {
@@ -537,7 +541,10 @@ export class Path extends Shape<PathConfig> {
         const startX = cpx,
           startY = cpy;
         // Move var from within the switch to up here (jshint)
-        let prevCmd, ctlPtx, ctlPty; // Ss, Tt
+        let ctlPtx, ctlPty; // Ss, Tt
+        // the previous command, which S and T reflect their control point on
+        const prevCmd =
+          omittedArcAt === ca.length ? undefined : ca[ca.length - 1];
         let rx, ry, psi, fa, fs, x1, y1; // Aa
 
         // convert l, H, h, V, and v to L
@@ -617,7 +624,6 @@ export class Path extends Shape<PathConfig> {
           case 'S':
             ctlPtx = cpx;
             ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
             if (prevCmd?.command === 'C') {
               ctlPtx = cpx + (cpx - prevCmd.points[2]);
               ctlPty = cpy + (cpy - prevCmd.points[3]);
@@ -631,7 +637,6 @@ export class Path extends Shape<PathConfig> {
           case 's':
             ctlPtx = cpx;
             ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
             if (prevCmd?.command === 'C') {
               ctlPtx = cpx + (cpx - prevCmd.points[2]);
               ctlPty = cpy + (cpy - prevCmd.points[3]);
@@ -658,7 +663,6 @@ export class Path extends Shape<PathConfig> {
           case 'T':
             ctlPtx = cpx;
             ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
             if (prevCmd?.command === 'Q') {
               ctlPtx = cpx + (cpx - prevCmd.points[0]);
               ctlPty = cpy + (cpy - prevCmd.points[1]);
@@ -671,7 +675,6 @@ export class Path extends Shape<PathConfig> {
           case 't':
             ctlPtx = cpx;
             ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
             if (prevCmd?.command === 'Q') {
               ctlPtx = cpx + (cpx - prevCmd.points[0]);
               ctlPty = cpy + (cpy - prevCmd.points[1]);
@@ -702,6 +705,7 @@ export class Path extends Shape<PathConfig> {
             // per SVG, an arc between coincident end points is omitted
             // and a zero radius makes it a straight line
             if (cpx === x1 && cpy === y1) {
+              omittedArcAt = ca.length;
               continue;
             } else if (!rx || !ry) {
               cmd = 'L';
