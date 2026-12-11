@@ -593,7 +593,9 @@ export const Easings = {
    */
   BackEaseIn(t, b, c, d) {
     const s = 1.70158;
-    return c * (t /= d) * t * ((s + 1) * t - s) + b;
+    // t * t * (s * (t - 1) + t) equals Penner's t * t * ((s + 1) * t - s) but
+    // is exactly 1 at t = 1, so a finished tween lands on its target
+    return c * (t /= d) * t * (s * (t - 1) + t) + b;
   },
   /**
    * back ease out
@@ -602,7 +604,8 @@ export const Easings = {
    */
   BackEaseOut(t, b, c, d) {
     const s = 1.70158;
-    return c * ((t = t / d - 1) * t * ((s + 1) * t + s) + 1) + b;
+    // exactly 0 at t = 0, so a reset tween lands on its start
+    return c * ((t = t / d - 1) * t * (s * (t + 1) + t) + 1) + b;
   },
   /**
    * back ease in out
