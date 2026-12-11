@@ -858,6 +858,29 @@ describe('Tween', function () {
     tweenBack.destroy();
   });
 
+  it('back easings finish and reset at the exact values', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+
+    for (const easing of ['BackEaseIn', 'BackEaseOut', 'BackEaseInOut']) {
+      var rect = new Konva.Rect({ x: 0, y: 30, width: 10, height: 10 });
+      layer.add(rect);
+      var tween = new Konva.Tween({
+        node: rect,
+        duration: 1,
+        x: 100,
+        y: 0,
+        easing: Konva.Easings[easing],
+      });
+      tween.finish();
+      assert.deepEqual(rect.position(), { x: 100, y: 0 }, easing);
+      tween.reset();
+      assert.deepEqual(rect.position(), { x: 0, y: 30 }, easing);
+      tween.destroy();
+    }
+  });
+
   it('node.to() returns the tween', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
