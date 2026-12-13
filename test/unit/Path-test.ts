@@ -606,6 +606,24 @@ describe('Path', function () {
   });
 
   // ======================================================
+  it('getPointAtLength keeps positive distances below 0.01', function () {
+    const path = new Konva.Path({ data: 'M0 0 L0.006 0' });
+    assertAlmostDeepEqual(
+      path.getPointAtLength(0.003),
+      { x: 0.003, y: 0 },
+      1e-8
+    );
+    assertAlmostDeepEqual(path.getPointAtLength(1), { x: 0.006, y: 0 }, 1e-8);
+
+    const turn = new Konva.Path({ data: 'M0 0 H1 V2' });
+    assertAlmostDeepEqual(
+      turn.getPointAtLength(1.005),
+      { x: 1, y: 0.005 },
+      1e-8
+    );
+    assert.deepEqual(turn.getPointAtLength(-1), { x: 0, y: 0 });
+  });
+
   it('getPointAtLength returns a valid point past the end of a closed path', function () {
     var path = new Konva.Path({
       data: 'M0,0 L100,0 L100,100 z',

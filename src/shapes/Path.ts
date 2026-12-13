@@ -269,7 +269,7 @@ export class Path extends Shape<PathConfig> {
       length = dataArray[i].pathLength;
     }
 
-    if (length < 0.01) {
+    if (length <= 0) {
       const cmd = dataArray[i].command;
       if (cmd === 'M') {
         points = dataArray[i].points.slice(0, 2);
