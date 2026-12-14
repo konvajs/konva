@@ -87,13 +87,23 @@ export abstract class Container<
     // their drags here, while they still reach the stage
     DD._endDragsOf((node) => this.isAncestorOf(node));
     return Node._updateBatch(() => {
-      this.children.forEach((child) => {
+      // listeners of a disposed child can move children in or out of this
+      // container, so dispose only the children it holds now, and only while
+      // they are still here
+      this.children.slice().forEach((child) => {
+        if (child.parent !== this) {
+          return;
+        }
         // reset parent to prevent many _setChildrenIndices calls
         child.parent = null;
         child.index = 0;
         child[dispose]();
       });
-      this.children = [];
+      // keep the children those listeners added
+      this.children = this.children.filter((child) => child.parent === this);
+      this.children.forEach((child, n) => {
+        child.index = n;
+      });
       // because all children were detached from parent, request draw via container
       this._notifySubtreeChange();
       this._requestDraw();

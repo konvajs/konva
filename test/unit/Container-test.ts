@@ -2800,4 +2800,83 @@ describe('Container', function () {
     layer.getChildren().push(new Konva.Circle());
     assert.equal(layer.children.length, 1);
   });
+
+  it('destroyChildren keeps a child that a destroy listener adds', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var group = new Konva.Group();
+    layer.add(group);
+    var first = new Konva.Rect();
+    group.add(first, new Konva.Rect());
+    var placeholder = new Konva.Circle();
+    first.on('destroy', () => group.add(placeholder));
+
+    group.destroyChildren();
+
+    assert.equal(placeholder.getParent(), group);
+    assert.deepEqual(group.getChildren(), [placeholder]);
+    assert.equal(placeholder.index, 0);
+
+    // removing the added child must not take another child with it
+    var later = [new Konva.Rect(), new Konva.Rect(), new Konva.Rect()];
+    group.add(...later);
+    placeholder.remove();
+    assert.deepEqual(group.getChildren(), later);
+  });
+
+  it('removeChildren keeps a child that a listener moves in', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var source = new Konva.Group();
+    var target = new Konva.Group();
+    layer.add(source, target);
+    var child = new Konva.Rect();
+    var moved = new Konva.Rect();
+    target.add(child);
+    source.add(moved);
+    // removing a node clears its transform cache, which fires this event
+    child.on('absoluteTransformChange', () => {
+      if (!child.getParent()) {
+        moved.moveTo(target);
+      }
+    });
+
+    target.removeChildren();
+
+    assert.equal(child.getParent(), null);
+    assert.equal(moved.getParent(), target);
+    assert.deepEqual(target.getChildren(), [moved]);
+    assert.deepEqual(source.getChildren(), []);
+  });
+
+  it('destroyChildren leaves a sibling that a destroy listener moves away', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var group = new Konva.Group();
+    var other = new Konva.Group();
+    layer.add(group, other);
+    var first = new Konva.Rect();
+    var second = new Konva.Rect();
+    var third = new Konva.Rect();
+    var added = new Konva.Rect();
+    group.add(first, second, third);
+    var destroyed: Array<string> = [];
+    first.on('destroy', () => {
+      second.moveTo(other);
+      group.add(added);
+    });
+    [first, second, third, added].forEach((node, i) =>
+      node.on('destroy', () => destroyed.push('n' + i))
+    );
+
+    group.destroyChildren();
+
+    assert.deepEqual(destroyed, ['n0', 'n2']);
+    assert.equal(second.getParent(), other);
+    assert.deepEqual(other.getChildren(), [second]);
+    assert.deepEqual(group.getChildren(), [added]);
+  });
 });
