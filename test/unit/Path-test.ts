@@ -2105,6 +2105,22 @@ describe('Path', function () {
     });
   });
 
+  it('counts both legs of a quadratic that doubles back', function () {
+    // The curve reaches (500, 0) halfway through, then returns to the origin.
+    const path = new Konva.Path({ data: 'M0 0 Q1000 0 0 0 V100' });
+    assert.closeTo(path.getLength(), 1100, 1e-9);
+    assertAlmostDeepEqual(path.getPointAtLength(1010), { x: 0, y: 10 });
+
+    // Here the turn is at t = 2/3, 400 units out and 100 back.
+    path.data('M0 0 Q360 480 180 240');
+    assert.closeTo(path.getLength(), 500, 1e-9);
+
+    // Moving the endpoint vertically by 0.01 can add at most that distance.
+    path.data('M0 0 Q1000 0 0 0.01');
+    assert.closeTo(path.getLength(), 1000, 0.01);
+    path.destroy();
+  });
+
   it('translating a quadratic path preserves its length', function () {
     const path = new Konva.Path({ data: 'M0 0 q2 4 4 0' });
     const length = path.getLength();
