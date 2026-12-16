@@ -1,0 +1,28 @@
+{
+  "name": "konva",
+  "description": "Agent skills marketplace for Konva",
+  "owner": {
+    "name": "konvajs",
+    "url": "https://github.com/konvajs"
+  },
+  "plugins": [
+    {
+      "name": "konva",
+      "source": "./plugins/konva",
+      "description": "Build interactive 2D canvas graphics with Konva: the Stage/Layer scene graph, shapes, events and drag and drop, the Transformer, image export and serialization, and react-konva.",
+      "category": "development",
+      "keywords": [
+        "konva",
+        "canvas",
+        "html5",
+        "2d-graphics",
+        "react-konva",
+        "transformer",
+        "drag-and-drop",
+        "canvas-editor",
+        "whiteboard",
+        "agent-skills"
+      ]
+    }
+  ]
+}

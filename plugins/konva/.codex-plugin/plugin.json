@@ -1,0 +1,42 @@
+{
+  "name": "konva",
+  "version": "1.0.0",
+  "description": "Build interactive 2D canvas graphics with Konva: the Stage/Layer scene graph, shapes, events and drag and drop, the Transformer, image export and serialization, and react-konva.",
+  "author": {
+    "name": "Konva contributors",
+    "url": "https://github.com/konvajs"
+  },
+  "homepage": "https://konvajs.org/",
+  "repository": "https://github.com/konvajs/konva",
+  "license": "MIT",
+  "keywords": [
+    "konva",
+    "canvas",
+    "html5",
+    "2d-graphics",
+    "react-konva",
+    "transformer",
+    "drag-and-drop",
+    "canvas-editor",
+    "whiteboard",
+    "agent-skills"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Konva",
+    "shortDescription": "Interactive 2D canvas graphics with Konva and react-konva",
+    "longDescription": "Konva is an open-source 2D canvas framework for interactive graphics such as design editors, whiteboards, diagrams and annotations. This plugin gives coding agents accurate guidance for the Konva scene graph (Stage, Layer, Group and shapes), events, drag and drop, the Transformer, tweens and animations, image export and JSON serialization, and for react-konva in React apps. The skills are written against the source in this repository and the official documentation at konvajs.org.",
+    "developerName": "konvajs",
+    "category": "Coding",
+    "capabilities": ["Read", "Write"],
+    "websiteURL": "https://konvajs.org/",
+    "supportURL": "https://github.com/konvajs/konva/issues",
+    "logo": "./.claude-plugin/icon.png",
+    "defaultPrompt": [
+      "Create a Konva stage with a draggable rectangle and a circle that logs click events.",
+      "Add a Konva.Transformer so the user can select, resize and rotate shapes.",
+      "Export my Konva stage as a high-resolution PNG.",
+      "Build a react-konva canvas with selectable shapes and a Transformer."
+    ]
+  }
+}

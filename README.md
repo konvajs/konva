@@ -180,6 +180,22 @@ Konva is maintained by the team behind [Polotno](https://polotno.com/?utm_source
 
 See [CHANGELOG.md](https://github.com/konvajs/konva/blob/master/CHANGELOG.md).
 
+## Agent skills
+
+This repository includes an agent-agnostic skills marketplace at [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). The `konva` plugin in [`plugins/konva/`](plugins/konva/) bundles four skills for AI coding agents: `konva-scene-graph`, `konva-events-drag-transform`, `konva-export-serialization` and `react-konva`.
+
+```shell
+# Codex
+codex plugin marketplace add konvajs/konva
+codex plugin add konva@konva
+
+# Claude Code
+claude plugin marketplace add konvajs/konva
+claude plugin install konva@konva
+```
+
+Other agents can read the skill files directly from [`plugins/konva/skills/`](plugins/konva/skills/).
+
 ## Building the Konva Framework
 
 To make a full build run `npm run build`. The command will compile all typescript files, combine then into one bundle and run minifier.

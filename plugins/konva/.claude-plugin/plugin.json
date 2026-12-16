@@ -1,0 +1,24 @@
+{
+  "name": "konva",
+  "version": "1.0.0",
+  "description": "Build interactive 2D canvas graphics with Konva: the Stage/Layer scene graph, shapes, events and drag and drop, the Transformer, image export and serialization, and react-konva.",
+  "author": {
+    "name": "Konva contributors",
+    "url": "https://github.com/konvajs"
+  },
+  "homepage": "https://konvajs.org/",
+  "repository": "https://github.com/konvajs/konva",
+  "license": "MIT",
+  "keywords": [
+    "konva",
+    "canvas",
+    "html5",
+    "2d-graphics",
+    "react-konva",
+    "transformer",
+    "drag-and-drop",
+    "canvas-editor",
+    "whiteboard",
+    "agent-skills"
+  ]
+}
