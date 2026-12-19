@@ -728,6 +728,29 @@ describe('Filter', function () {
     }
   });
 
+  it('Posterize preserves exact levels and rounds only the final byte', function () {
+    const rect = new Konva.Rect({ levels: 0.1 });
+    try {
+      const red = pixels([255, 0, 0, 255], 1, 1);
+      Konva.Filters.Posterize.call(rect, red);
+      assert.deepEqual(Array.from(red.data), [255, 0, 0, 255]);
+
+      // With 81 steps, 85 and 170 are exactly on steps 27 and 54.
+      rect.levels(80 / 254);
+      const image = pixels([84, 85, 170, 255], 1, 1);
+      Konva.Filters.Posterize.call(rect, image);
+      assert.deepEqual(Array.from(image.data), [82, 85, 170, 255]);
+
+      // Step 25 of 50 is 127.5, which rounds to 128 in a clamped array.
+      rect.levels(49 / 254);
+      const gray = pixels([128, 128, 128, 255], 1, 1);
+      Konva.Filters.Posterize.call(rect, gray);
+      assert.deepEqual(Array.from(gray.data), [128, 128, 128, 255]);
+    } finally {
+      rect.destroy();
+    }
+  });
+
   it('Brightness defaults to identity and keeps an explicit zero', function () {
     const rect = new Konva.Rect();
     try {

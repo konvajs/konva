@@ -21,11 +21,12 @@ export const Posterize: Filter = function (imageData) {
   // level must be between 1 and 255
   const levels = Math.round(this.levels() * 254) + 1,
     data = imageData.data,
-    len = data.length,
-    scale = 255 / levels;
+    len = data.length;
 
   for (let i = 0; i < len; i += 1) {
-    data[i] = Math.floor(data[i] / scale) * scale;
+    // Dividing by a rounded step size can drop even 255 to the previous step.
+    const step = Math.floor((data[i] * levels) / 255);
+    data[i] = (step * 255) / levels;
   }
 };
 
