@@ -161,16 +161,13 @@ export class Layer extends Container<Group | Shape> {
   getLayer() {
     return this;
   }
-  remove() {
-    super.remove();
-
-    // both canvases live in stage.content: the scene one always, the hit one
-    // while toggleHitCanvas() shows it
+  _detach() {
+    super._detach();
+    // A removal listener can attach the scene canvas to a new stage.
     const scene = this.getNativeCanvasElement();
     const hit = this.getHitCanvas()._canvas;
     scene.parentNode?.removeChild(scene);
     hit.parentNode?.removeChild(hit);
-    return this;
   }
   getStage() {
     return this.parent as Stage;

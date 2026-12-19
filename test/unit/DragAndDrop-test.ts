@@ -619,6 +619,17 @@ describe('DragAndDrop', function () {
       });
     });
 
+    it('destroyChildren keeps a marker added by dragend', function () {
+      const { layer, circle } = dragCircle();
+      const marker = new Konva.Rect();
+      circle.on('dragend', () => layer.add(marker));
+
+      layer.destroyChildren();
+
+      assert.deepEqual(layer.getChildren(), [marker]);
+      assert.strictEqual(marker.getParent(), layer);
+    });
+
     it('drags outside of the removed subtree go on, even on the same pointer', function () {
       var stage = addStage();
       var layer = new Konva.Layer();

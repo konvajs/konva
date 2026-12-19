@@ -746,22 +746,53 @@ describe('Layer', function () {
     assert.equal(layer.getIntersection({ x: 170, y: 100 }), null);
   });
 
-  it('remove() detaches both layer canvases, also from a detached container', function () {
-    if (isNode) {
-      return;
-    }
-    var stage = addStage();
-    stage.container().remove();
-    var layer = new Konva.Layer();
-    stage.add(layer);
-    stage.add(new Konva.Layer());
-    layer.toggleHitCanvas();
+  if (!isNode) {
+    it('remove() detaches both canvases even from a detached container', function () {
+      const stage = addStage();
+      stage.container().remove();
+      const layer = new Konva.Layer();
+      const remaining = new Konva.Layer();
+      stage.add(layer, remaining);
+      layer.toggleHitCanvas();
 
-    layer.remove();
+      layer.remove();
 
-    assert.equal(stage.content.children.length, 1);
-    assert.equal(layer.getHitCanvas()._canvas.parentNode, null);
-  });
+      assert.deepEqual(Array.from(stage.content.children), [
+        remaining.getNativeCanvasElement(),
+      ]);
+    });
+
+    it('remove() detaches a canvas mounted without a stage', function () {
+      const host = document.createElement('div');
+      const layer = new Konva.Layer();
+      host.appendChild(layer.getNativeCanvasElement());
+
+      layer.remove();
+
+      assert.isEmpty(host.children);
+    });
+
+    it('a layer moved during removeChildren stays visible on its new stage', function () {
+      const source = addStage();
+      const destination = addStage();
+      const layer = new Konva.Layer();
+      source.add(layer);
+      layer.toggleHitCanvas();
+      layer.on('absoluteTransformChange.transfer', () => {
+        if (!layer.getStage()) destination.add(layer);
+      });
+
+      source.removeChildren();
+      layer.off('.transfer');
+
+      assert.equal(source.content.children.length, 0);
+      assert.strictEqual(layer.getStage(), destination);
+      assert.strictEqual(
+        layer.getNativeCanvasElement().parentNode,
+        destination.content
+      );
+    });
+  }
 
   it('size() of a layer warns and does not resize its canvas, like width() and height()', function () {
     var stage = addStage();

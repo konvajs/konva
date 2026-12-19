@@ -340,6 +340,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   attrs: any = {};
   index = 0;
   parent: Container | null = null;
+  // A listener can take a node out of a bulk removal before its turn.
+  _pendingClear?: symbol;
   // derived values (transforms, visibility, opacity...), see _getCache()
   _cache: Record<string, any> = {};
   // canvases of cache(), see _getCanvasCache()
@@ -1094,25 +1096,32 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   _endDrags() {
     DD._endDragsOf((node) => node === this || this.isAncestorOf(node));
   }
+  // Separate detachment from notification so a bulk removal can detach
+  // all siblings before any of their listeners run.
+  _detach() {
+    this.parent = null;
+    this.index = 0;
+    this._clearCaches();
+  }
   _clearCaches() {
+    this._clearCache(ABSOLUTE_TRANSFORM);
+    const cache = this._cache;
+    cache[ABSOLUTE_OPACITY] = undefined;
+    cache[STAGE] = undefined;
+    cache[VISIBLE] = undefined;
+    cache[LISTENING] = undefined;
+  }
+  _parentChanged() {
+    if (this._pendingClear) this._pendingClear = undefined;
     this._clearSelfAndDescendantCache(ABSOLUTE_TRANSFORM);
-    this._clearSelfAndDescendantCache(ABSOLUTE_OPACITY);
-    this._clearSelfAndDescendantCache(STAGE);
-    this._clearSelfAndDescendantCache(VISIBLE);
-    this._clearSelfAndDescendantCache(LISTENING);
   }
   _remove() {
     const parent = this.getParent();
-
-    if (parent && parent.children) {
-      parent.children.splice(this.index, 1);
-      parent._setChildrenIndices();
-      this.parent = null;
-    }
-
-    // every cached attr that is calculated via node tree
-    // traversal must be cleared when removing a node
-    this._clearCaches();
+    parent?.children.splice(this.index, 1);
+    // A batch has already detached its children by the time remove() runs.
+    if (parent || !this._pendingClear) this._detach();
+    parent?._setChildrenIndices();
+    this._parentChanged();
   }
   static _releaseTweenData?: (nodeId: number) => void;
 
