@@ -239,36 +239,113 @@ describe('RegularPolygon', function () {
     compareLayerAndCanvas(layer, canvas, 200);
   });
 
-  // ======================================================
-  it('negative polygon radius with cornerRadius', function () {
+  it('a stroked polygon with the largest corner radius is a plain circle', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
+    var sides = 6;
+    var radius = 45;
 
-    var poly = new Konva.RegularPolygon({
+    layer.add(
+      new Konva.RegularPolygon({
+        x: 100,
+        y: 100,
+        sides: sides,
+        radius: radius,
+        stroke: 'black',
+        strokeWidth: 2,
+        cornerRadius: radius / 2,
+      })
+    );
+    stage.add(layer);
+
+    const { canvas, context } = createCanvasAndContext();
+    context.beginPath();
+    context.arc(100, 100, radius * Math.cos(Math.PI / sides), 0, Math.PI * 2);
+    context.strokeStyle = 'black';
+    context.lineWidth = 2;
+    context.stroke();
+    compareLayerAndCanvas(layer, canvas, 200);
+  });
+
+  // ======================================================
+  it('negative polygon radius with cornerRadius', function () {
+    // a negative radius puts every corner on the opposite side of the center,
+    // which is the same polygon turned by half a turn; the corners round both
+    // below and past the radius / 2 limit
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var layer2 = new Konva.Layer();
+    var attrs = {
       x: 100,
       y: 100,
       sides: 5,
-      radius: -100,
+      cornerRadius: [20, 70, 20, 70, 20],
       fill: 'black',
-      cornerRadius: 20,
-    });
-
-    layer.add(poly);
-    stage.add(layer);
-    layer.draw();
-
-    var trace = layer.getContext().getTrace();
-    assert.equal(
-      trace,
-      'clearRect(0,0,578,200);save();transform(1,0,0,1,100,100);beginPath();moveTo(26.18,80.979);arcTo(0,100,-26.18,80.979,32.361);lineTo(-68.925,49.923);arcTo(-95.106,30.902,-85.106,0.125,32.361);lineTo(-68.779,-50.125);arcTo(-58.779,-80.902,-26.418,-80.902,32.361);lineTo(26.418,-80.902);arcTo(58.779,-80.902,68.779,-50.125,32.361);lineTo(85.106,0.125);arcTo(95.106,30.902,68.925,49.923,32.361);closePath();fillStyle=black;fill();restore();clearRect(0,0,578,200);save();transform(1,0,0,1,100,100);beginPath();moveTo(26.18,80.979);arcTo(0,100,-26.18,80.979,32.361);lineTo(-68.925,49.923);arcTo(-95.106,30.902,-85.106,0.125,32.361);lineTo(-68.779,-50.125);arcTo(-58.779,-80.902,-26.418,-80.902,32.361);lineTo(26.418,-80.902);arcTo(58.779,-80.902,68.779,-50.125,32.361);lineTo(85.106,0.125);arcTo(95.106,30.902,68.925,49.923,32.361);closePath();fillStyle=black;fill();restore();'
+    };
+    layer.add(new Konva.RegularPolygon({ ...attrs, radius: -100 }));
+    layer2.add(
+      new Konva.RegularPolygon({ ...attrs, radius: 100, rotation: 180 })
     );
+    stage.add(layer);
+    stage.add(layer2);
+
+    compareLayers(layer, layer2, 10);
+  });
+
+  it('a square with corner radii is a rounded rect turned by 45 degrees', function () {
+    // the square's corners are at the top, right, bottom and left, so they are
+    // the rect's top-left, top-right, bottom-right and bottom-left after the
+    // turn, and a corner radius c rounds by c * 2 * cos(π / 4) = c * √2
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var layer2 = new Konva.Layer();
+    var radius = 70;
+    var side = radius * Math.SQRT2;
+    var stroke = { stroke: 'black', strokeWidth: 2 };
+    layer.add(
+      new Konva.RegularPolygon({
+        x: 100,
+        y: 100,
+        sides: 4,
+        radius: radius,
+        cornerRadius: [10, 20, 0, 30],
+        ...stroke,
+      })
+    );
+    layer2.add(
+      new Konva.Rect({
+        x: 100,
+        y: 100,
+        width: side,
+        height: side,
+        offsetX: side / 2,
+        offsetY: side / 2,
+        rotation: 45,
+        cornerRadius: [10, 20, 0, 30].map((c) => c * Math.SQRT2),
+        ...stroke,
+      })
+    );
+    stage.add(layer);
+    stage.add(layer2);
+
+    compareLayers(layer, layer2, 10);
   });
 
   it('negative cornerRadius draws as no rounding', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
     var layer2 = new Konva.Layer();
-    var attrs = { x: 100, y: 100, sides: 5, radius: 50, fill: 'green' };
+    // the dash pins where the path starts too
+    var attrs = {
+      x: 100,
+      y: 100,
+      sides: 5,
+      radius: 50,
+      fill: 'green',
+      stroke: 'black',
+      strokeWidth: 4,
+      dash: [10, 6],
+    };
     layer.add(new Konva.RegularPolygon({ ...attrs, cornerRadius: 0 }));
     layer.add(
       new Konva.RegularPolygon({
@@ -289,6 +366,51 @@ describe('RegularPolygon', function () {
     stage.add(layer2);
 
     assert.doesNotThrow(() => layer2.draw());
+    compareLayers(layer, layer2, 10);
+  });
+
+  it('cornerRadius takes one value per corner without a warning', function () {
+    // validators run only in an unminified build
+    if (!Konva.isUnminified) {
+      return;
+    }
+    var warnings: string[] = [];
+    var oldWarn = Konva.Util.warn;
+    Konva.Util.warn = (message: string) => warnings.push(message);
+    try {
+      var poly = new Konva.RegularPolygon({
+        sides: 5,
+        radius: 50,
+        cornerRadius: [0, 10, 20, 30, 40],
+      });
+      poly.sides(6).cornerRadius([0, 10, 20, 30, 40, 50]);
+      assert.deepEqual(warnings, []);
+      // a value that is neither a number nor an array still warns
+      poly.cornerRadius('10' as any);
+      assert.equal(warnings.length, 1);
+    } finally {
+      Konva.Util.warn = oldWarn;
+    }
+  });
+
+  it('a polygon with fewer than three sides draws the same with cornerRadius', function () {
+    // a sides slider passes through these values, and a throw in one shape
+    // stops the whole layer from drawing
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var layer2 = new Konva.Layer();
+    var attrs = { y: 100, radius: 50, stroke: 'black', strokeWidth: 4 };
+    layer.add(new Konva.RegularPolygon({ ...attrs, x: 100, sides: 1 }));
+    layer.add(new Konva.RegularPolygon({ ...attrs, x: 200, sides: 2 }));
+    layer2.add(
+      new Konva.RegularPolygon({ ...attrs, x: 100, sides: 1, cornerRadius: 10 })
+    );
+    layer2.add(
+      new Konva.RegularPolygon({ ...attrs, x: 200, sides: 2, cornerRadius: 10 })
+    );
+    stage.add(layer);
+    stage.add(layer2);
+
     compareLayers(layer, layer2, 10);
   });
 

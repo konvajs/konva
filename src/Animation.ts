@@ -151,20 +151,28 @@ export class Animation {
           return;
         }
         anim._updateFrameObject(now());
-        // the function returns false to skip the redraw
-        if (anim.func && anim.func.call(anim, anim.frame) === false) {
+        // the function returns false to skip the redraw. One that throws does
+        // not stop the others
+        const result = Util._callReportingError(() =>
+          anim.func?.call(anim, anim.frame)
+        );
+        if (result === false) {
           return;
         }
         anim.layers.forEach((layer) => layer && layersToDraw.add(layer));
       });
     });
-    layersToDraw.forEach((layer) => layer.batchDraw());
+    // drawn now: this already is a frame callback, so a batchDraw() would
+    // only draw on the next frame
+    layersToDraw.forEach((layer) => layer.draw());
   }
   static _animationLoop() {
     const Anim = Animation;
     if (Anim.animations.size) {
-      Anim._runFrames();
+      // queued before the frame runs, so the next frame runs the animations
+      // before the batchDraw() callbacks it would make redundant
       Util.requestAnimFrame(Anim._animationLoop);
+      Anim._runFrames();
     } else {
       Anim.animRunning = false;
     }

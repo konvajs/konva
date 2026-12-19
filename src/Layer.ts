@@ -60,6 +60,9 @@ export class Layer extends Container<Group | Shape> {
   });
 
   _waitingForDraw = false;
+  // a stage resize leaves the hit graph to the next hit test or draw(), so
+  // several resizes between two hit tests draw it once
+  _hitGraphStale = false;
 
   constructor(config?: LayerConfig) {
     super(config);
@@ -122,103 +125,49 @@ export class Layer extends Container<Group | Shape> {
     this.getHitCanvas().getContext().clear(bounds);
     return this;
   }
-  // extend Node.prototype.setZIndex
+  private _syncCanvasOrder() {
+    const stage = this.getStage();
+    if (!stage?.content) return false;
+    const next = stage.children[this.index + 1];
+    stage.content.insertBefore(
+      this.getNativeCanvasElement(),
+      next?.getNativeCanvasElement() ?? null
+    );
+    return true;
+  }
   setZIndex(index: number) {
     super.setZIndex(index);
-    const stage = this.getStage();
-    if (stage && stage.content) {
-      stage.content.removeChild(this.getNativeCanvasElement());
-
-      if (index < stage.children.length - 1) {
-        stage.content.insertBefore(
-          this.getNativeCanvasElement(),
-          stage.children[index + 1].getCanvas()._canvas
-        );
-      } else {
-        stage.content.appendChild(this.getNativeCanvasElement());
-      }
-    }
+    this._syncCanvasOrder();
     return this;
   }
   moveToTop() {
-    Node.prototype.moveToTop.call(this);
-    const stage = this.getStage();
-    if (stage && stage.content) {
-      stage.content.removeChild(this.getNativeCanvasElement());
-      stage.content.appendChild(this.getNativeCanvasElement());
-    }
+    super.moveToTop();
+    this._syncCanvasOrder();
     return true;
   }
   moveUp() {
-    const moved = Node.prototype.moveUp.call(this);
-    if (!moved) {
-      return false;
-    }
-    const stage = this.getStage();
-    if (!stage || !stage.content) {
-      return false;
-    }
-    stage.content.removeChild(this.getNativeCanvasElement());
-
-    if (this.index < stage.children.length - 1) {
-      stage.content.insertBefore(
-        this.getNativeCanvasElement(),
-        stage.children[this.index + 1].getCanvas()._canvas
-      );
-    } else {
-      stage.content.appendChild(this.getNativeCanvasElement());
-    }
-    return true;
+    return super.moveUp() && this._syncCanvasOrder();
   }
-  // extend Node.prototype.moveDown
   moveDown() {
-    if (Node.prototype.moveDown.call(this)) {
-      const stage = this.getStage();
-      if (stage) {
-        const children = stage.children;
-        if (stage.content) {
-          stage.content.removeChild(this.getNativeCanvasElement());
-          stage.content.insertBefore(
-            this.getNativeCanvasElement(),
-            children[this.index + 1].getCanvas()._canvas
-          );
-        }
-      }
-      return true;
-    }
-    return false;
+    const moved = super.moveDown();
+    if (moved) this._syncCanvasOrder();
+    return moved;
   }
-  // extend Node.prototype.moveToBottom
   moveToBottom() {
-    if (Node.prototype.moveToBottom.call(this)) {
-      const stage = this.getStage();
-      if (stage) {
-        const children = stage.children;
-        if (stage.content) {
-          stage.content.removeChild(this.getNativeCanvasElement());
-          stage.content.insertBefore(
-            this.getNativeCanvasElement(),
-            children[1].getCanvas()._canvas
-          );
-        }
-      }
-      return true;
-    }
-    return false;
+    const moved = super.moveToBottom();
+    if (moved) this._syncCanvasOrder();
+    return moved;
   }
   getLayer() {
     return this;
   }
-  remove() {
-    super.remove();
-
-    // both canvases live in stage.content: the scene one always, the hit one
-    // while toggleHitCanvas() shows it
+  _detach() {
+    super._detach();
+    // A removal listener can attach the scene canvas to a new stage.
     const scene = this.getNativeCanvasElement();
     const hit = this.getHitCanvas()._canvas;
     scene.parentNode?.removeChild(scene);
     hit.parentNode?.removeChild(hit);
-    return this;
   }
   getStage() {
     return this.parent as Stage;
@@ -227,8 +176,8 @@ export class Layer extends Container<Group | Shape> {
   // width() and height(), warns and does nothing
   _setSize({ width, height }) {
     this.canvas.setSize(width, height);
-    this._syncHitCanvasSize();
     this._setSmoothEnabled();
+    this._hitGraphStale = true;
     return this;
   }
   // the hit canvas is only allocated while the layer is listening;
@@ -323,13 +272,37 @@ export class Layer extends Container<Group | Shape> {
       // ask the window the stage is rendered in for the frame: a stage in a
       // popout window keeps drawing while the opener window is not visible
       Util.requestAnimFrame(() => {
-        // reset before drawing, so a throwing draw does not freeze the layer
-        // and a draw handler can request the next frame
-        this._waitingForDraw = false;
-        this.draw();
+        // skipped when a draw() or a stage resize drew the layer since
+        if (this._waitingForDraw) {
+          this.draw();
+        }
       }, this.getStage()?._getOwnerWindow());
     }
     return this;
+  }
+  // a draw serves a pending batchDraw(). The flag is reset before drawing, so
+  // a throwing draw does not freeze the layer and a draw handler can request
+  // the next frame
+  draw() {
+    this._waitingForDraw = false;
+    return super.draw();
+  }
+  // A stage resize clears the canvas, so the scene is drawn again before the
+  // next paint: in a microtask, which runs before it even when the resize is
+  // made in a requestAnimationFrame callback, where batchDraw() alone would
+  // leave the canvas blank for a frame. By then react-konva has committed the
+  // children. The draw serves the pending batchDraw(), so several resizes in
+  // one task draw once. The hit graph is marked stale again, as a hit test
+  // made since the resize may not have seen the children update
+  _drawSceneBeforePaint() {
+    this.batchDraw();
+    queueMicrotask(() => {
+      if (this._waitingForDraw) {
+        this._waitingForDraw = false;
+        this._hitGraphStale = true;
+        this.drawScene();
+      }
+    });
   }
 
   /**
@@ -404,6 +377,9 @@ export class Layer extends Container<Group | Shape> {
     return null;
   }
   _getIntersection(pos: Vector2d): { shape?: Shape; antialiased?: boolean } {
+    if (this._hitGraphStale) {
+      this.drawHit();
+    }
     // a non-listening layer keeps its hit canvas released (0x0),
     // and a just-enabled layer may not have drawn its hit graph yet
     if (!this.hitCanvas.width || !this.hitCanvas.height) {
@@ -477,6 +453,7 @@ export class Layer extends Container<Group | Shape> {
       // allocate or release the hit canvas to match the current listening
       // state - this also picks up a listening change made after the last draw
       layer._syncHitCanvasSize();
+      layer._hitGraphStale = false;
       if (layer.clearBeforeDraw()) {
         layer.getHitCanvas().getContext().clear();
       }
@@ -539,12 +516,14 @@ export class Layer extends Container<Group | Shape> {
   }
 
   destroy(): this {
+    // after super.destroy(), so dragend and destroy handlers see whole canvases
+    super.destroy();
     this.getCanvas()._releaseIsolationCanvas();
     Util.releaseCanvas(
       this.getNativeCanvasElement(),
       this.getHitCanvas()._canvas
     );
-    return super.destroy();
+    return this;
   }
 
   hitGraphEnabled: GetSet<boolean, this>;

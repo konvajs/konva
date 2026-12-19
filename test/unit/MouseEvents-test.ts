@@ -1588,6 +1588,35 @@ describe('MouseEvents', function () {
     );
   });
 
+  it('an event bubbles to the ancestors the target had when it fired', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var group = new Konva.Group();
+    var circle = new Konva.Circle({ x: 100, y: 100, radius: 50, fill: 'red' });
+    group.add(circle);
+    layer.add(group);
+    stage.add(layer);
+    layer.draw();
+
+    var e: string[] = [];
+    // a handler that takes the target out of the tree, as a delete tool does
+    circle.on('click', () => {
+      e.push('circle');
+      group.destroy();
+    });
+    group.on('click', () => e.push('group'));
+    layer.on('click', () => e.push('layer'));
+    stage.on('click', (evt) => {
+      assert.equal(evt.target, circle);
+      e.push('stage');
+    });
+
+    simulateMouseDown(stage, { x: 100, y: 100 });
+    simulateMouseUp(stage, { x: 100, y: 100 });
+
+    assert.deepEqual(e, ['circle', 'group', 'layer', 'stage']);
+  });
+
   // ======================================================
   it('test custom circle hit function', function (done) {
     var stage = addStage();

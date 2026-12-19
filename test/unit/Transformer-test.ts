@@ -15,6 +15,7 @@ import {
   countCalls,
   simulateTouchStart,
   simulateTouchEnd,
+  nextFrame,
 } from './test-utils.ts';
 
 function simulateMouseDown(
@@ -6212,15 +6213,11 @@ describe('Transformer', function () {
     });
     rect.on('scaleXChange transform', changeGuide);
     try {
-      await new Promise<void>((resolve) =>
-        Konva.Util.requestAnimFrame(resolve)
-      );
+      await nextFrame();
       simulateMouseDown(tr, { x: 160, y: 140 });
       simulateMouseMove(tr, { x: 180, y: 156 });
       simulateMouseUp(tr);
-      await new Promise<void>((resolve) =>
-        Konva.Util.requestAnimFrame(resolve)
-      );
+      await nextFrame();
       assert.deepEqual(
         Array.from(guides.getContext().getImageData(35, 5, 1, 1).data),
         [0, 0, 255, 255]
@@ -6450,14 +6447,14 @@ describe('Transformer', function () {
 
   it('detach redraws the old anchors away', async function () {
     const { stage, tr } = setup();
-    await new Promise<void>((resolve) => Konva.Util.requestAnimFrame(resolve));
+    await nextFrame();
     const position = { x: 57, y: 57 };
     assert.strictEqual(
       stage.getIntersection(position),
       tr.findOne('.top-left')
     );
     tr.detach();
-    await new Promise<void>((resolve) => Konva.Util.requestAnimFrame(resolve));
+    await nextFrame();
     assert.isNull(stage.getIntersection(position));
   });
 

@@ -10,9 +10,49 @@ import {
   loadImage,
   isNode,
   countCalls,
+  nextFrame,
+  collectUncaughtErrors,
 } from './test-utils.ts';
 
 describe('Layer', function () {
+  it('keeps displayed canvases and hit order in sync when layers move', function () {
+    const stage = addStage();
+    const layers = ['red', 'green', 'blue'].map((fill) => {
+      const layer = new Konva.Layer();
+      layer.add(new Konva.Rect({ width: 10, height: 10, fill }));
+      return layer;
+    });
+    const [red, green, blue] = layers;
+    stage.add(...layers);
+    stage.draw();
+
+    function checkOrder(...order: typeof layers) {
+      assert.strictEqual(
+        stage.getIntersection({ x: 5, y: 5 }),
+        order[2].children[0]
+      );
+      if (stage.content) {
+        const canvases = Array.from(stage.content.children);
+        assert.deepEqual(
+          canvases,
+          order.map((layer) => layer.getNativeCanvasElement())
+        );
+      }
+    }
+
+    red.moveToTop();
+    checkOrder(green, blue, red);
+    red.moveDown();
+    checkOrder(green, red, blue);
+    red.moveUp();
+    checkOrder(green, blue, red);
+    red.moveToBottom();
+    checkOrder(red, green, blue);
+    blue.setZIndex(1);
+    checkOrder(red, blue, green);
+    stage.destroy();
+  });
+
   // ======================================================
   it('width and height', function () {
     Konva.showWarnings = false;
@@ -334,7 +374,7 @@ describe('Layer', function () {
       quality: 0.2,
     });
 
-    if (Konva._renderBackend === 'skia-canvas') {
+    if (Konva.getCanvasBackend() === 'skia-canvas') {
       return;
     }
 
@@ -545,6 +585,59 @@ describe('Layer', function () {
     layer.batchDraw();
   });
 
+  it('draw() of the layer or the stage serves a pending batchDraw()', async function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var rect = new Konva.Rect({ width: 10, height: 10, fill: 'red' });
+    layer.add(rect);
+    stage.add(layer);
+    await nextFrame();
+    let draws = 0;
+    layer.on('draw', () => draws++);
+
+    rect.x(10);
+    layer.draw();
+    await nextFrame();
+    assert.equal(draws, 1, 'the change is drawn once');
+
+    rect.x(20);
+    await nextFrame();
+    assert.equal(draws, 2, 'a later change is drawn');
+
+    rect.x(30);
+    stage.draw();
+    await nextFrame();
+    assert.equal(draws, 3, 'stage.draw() serves it too');
+  });
+
+  it('a batchDraw() draw that throws does not stop the draws of other layers', async function () {
+    var stage = addStage();
+    var failing = new Konva.Layer();
+    var other = new Konva.Layer();
+    stage.add(failing, other);
+    failing.on('draw', () => {
+      throw new Error('draw failed');
+    });
+    var otherDraws = 0;
+    other.on('draw', () => otherDraws++);
+    var uncaught = collectUncaughtErrors();
+    try {
+      failing.batchDraw();
+      other.batchDraw();
+      await nextFrame();
+      assert.equal(otherDraws, 1, 'the other layer draws');
+      assert.deepEqual(
+        uncaught.errors.map((error: any) => error.message),
+        ['draw failed'],
+        'the error is reported'
+      );
+    } finally {
+      // a later draw, as the stage is destroyed, must not throw in another test
+      failing.off('draw');
+      uncaught.stop();
+    }
+  });
+
   it('getIntersection() tests the pixel under the pointer', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
@@ -653,22 +746,53 @@ describe('Layer', function () {
     assert.equal(layer.getIntersection({ x: 170, y: 100 }), null);
   });
 
-  it('remove() detaches both layer canvases, also from a detached container', function () {
-    if (isNode) {
-      return;
-    }
-    var stage = addStage();
-    stage.container().remove();
-    var layer = new Konva.Layer();
-    stage.add(layer);
-    stage.add(new Konva.Layer());
-    layer.toggleHitCanvas();
+  if (!isNode) {
+    it('remove() detaches both canvases even from a detached container', function () {
+      const stage = addStage();
+      stage.container().remove();
+      const layer = new Konva.Layer();
+      const remaining = new Konva.Layer();
+      stage.add(layer, remaining);
+      layer.toggleHitCanvas();
 
-    layer.remove();
+      layer.remove();
 
-    assert.equal(stage.content.children.length, 1);
-    assert.equal(layer.getHitCanvas()._canvas.parentNode, null);
-  });
+      assert.deepEqual(Array.from(stage.content.children), [
+        remaining.getNativeCanvasElement(),
+      ]);
+    });
+
+    it('remove() detaches a canvas mounted without a stage', function () {
+      const host = document.createElement('div');
+      const layer = new Konva.Layer();
+      host.appendChild(layer.getNativeCanvasElement());
+
+      layer.remove();
+
+      assert.isEmpty(host.children);
+    });
+
+    it('a layer moved during removeChildren stays visible on its new stage', function () {
+      const source = addStage();
+      const destination = addStage();
+      const layer = new Konva.Layer();
+      source.add(layer);
+      layer.toggleHitCanvas();
+      layer.on('absoluteTransformChange.transfer', () => {
+        if (!layer.getStage()) destination.add(layer);
+      });
+
+      source.removeChildren();
+      layer.off('.transfer');
+
+      assert.equal(source.content.children.length, 0);
+      assert.strictEqual(layer.getStage(), destination);
+      assert.strictEqual(
+        layer.getNativeCanvasElement().parentNode,
+        destination.content
+      );
+    });
+  }
 
   it('size() of a layer warns and does not resize its canvas, like width() and height()', function () {
     var stage = addStage();

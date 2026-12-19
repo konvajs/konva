@@ -1,8 +1,9 @@
 import type { HitCanvas, SceneCanvas } from './Canvas.ts';
 import type { SceneContext } from './Context.ts';
+import { DD } from './DragAndDrop.ts';
 import { Factory } from './Factory.ts';
 import type { GetClientRectConfig, NodeConfig } from './Node.ts';
-import { Node } from './Node.ts';
+import { Node, _parseSelector } from './Node.ts';
 import type { Shape } from './Shape.ts';
 import type { GetSet, IRect } from './types.ts';
 import { getNumberValidator } from './Validators.ts';
@@ -65,8 +66,8 @@ export abstract class Container<
     return this.children.length > 0;
   }
   /**
-   * remove all children. Children will be still in memory.
-   * If you want to completely destroy all children please use "destroyChildren" method instead
+   * Remove the current children for reuse. Children added by listeners stay.
+   * Use destroyChildren() to destroy the removed children.
    * @method
    * @name Konva.Container#removeChildren
    */
@@ -74,7 +75,9 @@ export abstract class Container<
     return this._clearChildren('remove');
   }
   /**
-   * destroy all children nodes.
+   * Detach the current children together, then destroy them in order.
+   * Children added by listeners stay. A listener can move or remove a
+   * sibling before its turn to keep it from being destroyed.
    * @method
    * @name Konva.Container#destroyChildren
    */
@@ -82,17 +85,26 @@ export abstract class Container<
     return this._clearChildren('destroy');
   }
   _clearChildren(dispose: 'remove' | 'destroy') {
+    // A listener can remove and re-add the same node, even during dragend.
+    // A separate token for each call also handles nested clears.
+    const children = this.getChildren();
+    const batch = Symbol();
+    for (const child of children) child._pendingClear = batch;
+
+    // dragend bubbles while the original children can still reach the stage.
+    DD._endDragsOf((node) => this.isAncestorOf(node));
     return Node._updateBatch(() => {
-      this.children.forEach((child) => {
-        // reset parent to prevent many _setChildrenIndices calls
-        child.parent = null;
-        child.index = 0;
-        child[dispose]();
+      // Keep additions from dragend in the live list, with their new indices.
+      this.children = this.children.filter((child) => {
+        if (child._pendingClear !== batch) return true;
+        child._detach();
+        return false;
       });
-      this.children = [];
-      // because all children were detached from parent, request draw via container
-      this._notifySubtreeChange();
-      this._requestDraw();
+      this._setChildrenIndices();
+
+      for (const child of children) {
+        if (child._pendingClear === batch) child[dispose]();
+      }
       return this;
     });
   }
@@ -110,10 +122,7 @@ export abstract class Container<
    * layer.add(...shapes);
    */
   add(...children: ChildType[]) {
-    if (children.length === 0) {
-      return this;
-    }
-    if (children.length > 1) {
+    if (children.length !== 1) {
       for (let i = 0; i < children.length; i++) {
         this.add(children[i]);
       }
@@ -127,17 +136,18 @@ export abstract class Container<
     this._validateAdd(child);
     child.index = this.children.length;
     child.parent = this;
-    child._clearCaches();
     this.children.push(child);
-    this._fire('add', {
-      child: child,
-    });
+    child._clearCaches();
+    child._parentChanged();
+    this._fire('add', { child });
     this._notifySubtreeChange();
     this._requestDraw();
     // chainable
     return this;
   }
   destroy() {
+    // before the children go, so a dragged container still has them in dragend
+    this._endDrags();
     if (this.hasChildren()) {
       this.destroyChildren();
     }
@@ -185,9 +195,9 @@ export abstract class Container<
    * });
    */
   find<ChildNode extends Node>(selector): Array<ChildNode> {
-    // protecting _generalFind to prevent user from accidentally adding
-    // second argument and getting unexpected `findOne` result
-    return this._generalFind<ChildNode>(selector, false);
+    const results: ChildNode[] = [];
+    this._findDescendants(_parseSelector(selector), results);
+    return results;
   }
   /**
    * return a first node from `find` method
@@ -210,44 +220,26 @@ export abstract class Container<
   findOne<ChildNode extends Node = Node>(
     selector: string | Function
   ): ChildNode | undefined {
-    const result = this._generalFind<ChildNode>(selector, true);
-    return result.length > 0 ? result[0] : undefined;
+    return this._findDescendants(_parseSelector(selector)) as
+      ChildNode | undefined;
   }
-  _generalFind<ChildNode extends Node>(
-    selector: string | Function,
-    findOne: boolean
-  ) {
-    const retArr: Array<ChildNode> = [];
-
-    this._descendants((node) => {
-      const valid = node._isMatch(selector);
-      if (valid) {
-        retArr.push(node as ChildNode);
-      }
-      if (valid && findOne) {
-        return true;
-      }
-      return false;
-    });
-
-    return retArr;
-  }
-  private _descendants(fn: (n: Node) => boolean) {
-    let shouldStop = false;
+  private _findDescendants(
+    match: (node: Node) => boolean,
+    results?: Node[]
+  ): Node | undefined {
     for (const child of this.children) {
-      shouldStop = fn(child);
-      if (shouldStop) {
-        return true;
+      if (match(child)) {
+        if (!results) return child;
+        results.push(child);
       }
-      if (!child.hasChildren()) {
-        continue;
-      }
-      shouldStop = (child as unknown as Container)._descendants(fn);
-      if (shouldStop) {
-        return true;
+      if (child.hasChildren()) {
+        const found = (child as unknown as Container)._findDescendants(
+          match,
+          results
+        );
+        if (found) return found;
       }
     }
-    return false;
   }
   // extenders
   toObject() {
@@ -312,6 +304,10 @@ export abstract class Container<
 
     return arr;
   }
+  _clearCaches() {
+    super._clearCaches();
+    this.children.forEach((child) => child._clearCaches());
+  }
   _clearSelfAndDescendantCache(attr?: string) {
     // Perf: an absoluteTransform cascade is an update batch, so a listener on
     // one of N descendants defers its work until the outermost walk returns.
@@ -341,23 +337,15 @@ export abstract class Container<
     this._requestDraw();
   }
   drawScene(can?: SceneCanvas, top?: Node) {
-    const layer = this.getLayer()!,
-      canvas = can || (layer && layer.getCanvas()),
-      context = canvas && canvas.getContext(),
-      cachedCanvas = this._getCanvasCache(),
-      cachedSceneCanvas = cachedCanvas && cachedCanvas.scene;
+    const canvas = can || this.getLayer()?.getCanvas();
 
     const caching = top === this;
     if (!(top ? this._isVisible(top) : this.isVisible()) && !caching) {
       return this;
     }
 
-    if (cachedSceneCanvas) {
-      context.save();
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      this._drawCachedSceneCanvas(context);
-      context.restore();
+    if (this._getCanvasCache()) {
+      this._drawCachedCanvas(canvas!.getContext(), top);
     } else {
       this._drawChildren('drawScene', canvas, top);
     }
@@ -368,17 +356,11 @@ export abstract class Container<
       return this;
     }
 
-    const layer = this.getLayer()!,
-      canvas = can || (layer && layer.hitCanvas),
-      context = canvas && canvas.getContext(),
-      cachedHitCanvas = this._getCachedHitCanvas(top);
+    const canvas = can || this.getLayer()?.hitCanvas;
+    const cachedHitCanvas = this._getCachedHitCanvas(top);
 
     if (cachedHitCanvas) {
-      context.save();
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      this._drawCachedHitCanvas(context, cachedHitCanvas);
-      context.restore();
+      this._drawCachedCanvas(canvas!.getContext(), top, cachedHitCanvas);
     } else {
       this._drawChildren('drawHit', canvas, top);
     }
@@ -447,27 +429,23 @@ export abstract class Container<
     if (cachedRect) return cachedRect;
     const skipTransform = config.skipTransform;
     const relativeTo = config.relativeTo;
-    const [a, b, c, d] = this.getAbsoluteTransform().getMatrix();
     // A zero scale cannot project local padding for a non-scaling stroke.
     const measureTransformed =
-      !skipTransform && (config._forDrawing || a * d - b * c === 0);
+      !skipTransform &&
+      (config._forDrawing || !this.getAbsoluteTransform().isInvertible());
 
-    let minX, minY, maxX, maxY;
-    let selfRect = {
-      x: Infinity,
-      y: Infinity,
-      width: 0,
-      height: 0,
-    };
-    const that = this;
-    this.children?.forEach(function (child) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    this.children?.forEach((child) => {
       // skip invisible children
       if (!child.visible()) {
         return;
       }
 
       const rect = child.getClientRect({
-        relativeTo: measureTransformed ? relativeTo : that,
+        relativeTo: measureTransformed ? relativeTo : this,
         _forDrawing: config._forDrawing,
         skipShadow: config.skipShadow,
         skipStroke: config.skipStroke,
@@ -482,35 +460,16 @@ export abstract class Container<
         return;
       }
 
-      if (minX === undefined) {
-        // initial value for first child
-        minX = rect.x;
-        minY = rect.y;
-        maxX = rect.x + rect.width;
-        maxY = rect.y + rect.height;
-      } else {
-        minX = Math.min(minX, rect.x);
-        minY = Math.min(minY, rect.y);
-        maxX = Math.max(maxX, rect.x + rect.width);
-        maxY = Math.max(maxY, rect.y + rect.height);
-      }
+      minX = Math.min(minX, rect.x);
+      minY = Math.min(minY, rect.y);
+      maxX = Math.max(maxX, rect.x + rect.width);
+      maxY = Math.max(maxY, rect.y + rect.height);
     });
 
-    if (minX !== undefined) {
-      selfRect = {
-        x: minX,
-        y: minY,
-        width: maxX - minX,
-        height: maxY - minY,
-      };
-    } else {
-      selfRect = {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-      };
-    }
+    const selfRect =
+      minX === Infinity
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 
     if (!skipTransform && !measureTransformed) {
       return this._transformedRect(selfRect, relativeTo);
@@ -530,6 +489,8 @@ export abstract class Container<
     this
   >;
 }
+
+Container.prototype._notifiesBoundsChange = true;
 
 // add getters setters
 Factory.addComponentsGetterSetter(Container, 'clip', [

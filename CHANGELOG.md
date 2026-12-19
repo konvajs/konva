@@ -5,10 +5,66 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- Added experimental `Konva.Html`: draws a live DOM element as a shape with the HTML-in-Canvas API (Chrome 157+). The element follows the order, transforms, clipping, caching, filters and export of other nodes, and with `interactive: true` it takes clicks and typing. Without the API the node draws nothing
+- Added experimental `Konva.Html` for rendering live DOM elements as shapes in browsers with HTML-in-Canvas.
+
+## 10.14.0 (2026-12-09)
+
+### Changed
+
+- Events bubble as in the DOM: a handler that removes its node no longer stops the event before the old ancestors. Stage listeners can now get events whose target was removed, so check `e.target.getStage()` before using it.
+- Removing or destroying a dragged node, or one of its ancestors, ends the drag first: `dragend` fires once, before `destroy`, without `evt`.
+- Inside a `dragend` handler the drag is already over: `Konva.isDragReady()` is false, and `startDrag()` starts a new drag.
+
+### Fixed
+
+- Destroying a group or layer during a drag no longer throws or redraws the whole stage. Removing it fires `dragend` too.
+- `stopDrag()` inside a `dragend` handler no longer recurses until the stack overflows.
+- A layer moved to another stage by an `add` or `draw` listener takes that stage's size.
+- A tween that fails to start no longer takes attributes from other tweens.
+- Quadratic path lengths stay accurate far from the origin.
+- Memory leaks with reparented label children, custom attribute and event names, and finished tweens of destroyed nodes.
+
+### Faster
+
+- Cached nodes, filters (`Mask`, `Kaleidoscope`, `Enhance`, `Pixelate`), text layout, SVG path parsing and z-index lookups.
+
+## 10.13.0 (2026-12-04)
+
+- `Text` word wrap breaks lines at a soft hyphen (U+00AD, `&shy;` in HTML) and at a zero-width space (U+200B), as browsers do. A line that ends at a soft hyphen shows a `-`. Text that already contains these invisible characters, often pasted from web pages or Word, now wraps differently. To hyphenate `Text`, insert soft hyphens with a hyphenation library. Thanks [@theluckystrike](https://github.com/theluckystrike)
+- Fixed the stroke of a `RegularPolygon` with `cornerRadius` drawing spikes at the corners: a triangle at any corner radius, and a polygon with 5 or more sides at large corner radii (the more sides, the smaller the radius). The fill is unchanged. A dashed stroke puts its dashes in other places, because the path is shorter. Thanks [@alphaNumericEntity](https://github.com/alphaNumericEntity)
+- `RegularPolygon` no longer warns for a `cornerRadius` array that does not have exactly 4 values
+- Fixed a `Transformer` attached to an `Image` whose element is still loading staying 0×0 after the image loads. It now takes the image's size on load. Thanks [@JohanesPeterV](https://github.com/JohanesPeterV)
+
+## 10.12.0 (2026-11-30)
+
+- `setAttrs({ width, height })` and `size({ width, height })` resize each layer canvas of a stage once instead of twice: `node.size()` is now one update batch, as `node.position()` is. The layers are drawn in a microtask instead of synchronously, so the draw includes children updated in the same task (react-konva updates them after the size), and it still runs before the next paint, even when the resize is made in a `requestAnimationFrame` callback. The hit canvas is resized and its hit graph drawn at the next hit test or `draw()`, so `layer.getHitCanvas()` shows the old hit graph until then
+- Inside `Konva.beginUpdateBatch()`, a stage resize is applied when the batch finishes
+- `layer.draw()`, `stage.draw()` and the draw after a stage resize replace a pending `batchDraw()` of the layers they draw, so a change followed by `draw()` no longer draws the layer again on the next frame
+- `Konva.Animation` and `Konva.Tween` draw the state of a frame in that frame. Before, the canvas showed the state of the previous frame, one frame behind HTML updated in the animation function
+- An animation function or a frame callback (such as a `batchDraw()` draw) that throws no longer stops the other animations and tweens or the drawing of other layers. The error is still reported as uncaught
+- A finished or reset tween sets `fill`, `stroke` and `shadowColor` to the colors as they were given, such as `'red'`, instead of their `rgba()` form. Thanks [@mmporong](https://github.com/mmporong)
+
+## 10.11.0 (2026-11-23)
+
+- Added `fillRadialGradientScale` (`fillRadialGradientScaleX`, `fillRadialGradientScaleY`): scales a radial gradient fill about its end point, so it can be an ellipse, as in CSS `radial-gradient(ellipse …)`. A scale of 0 paints the last color stop. It applies to shapes that fill a path, including custom shapes that call `context.fillShape()`. `Text` and `TextPath` ignore it. Thanks [@nikigan](https://github.com/nikigan)
+- `find()` and `findOne()` are about 3–4× faster on large trees, and `findAncestors()` and delegated events (`layer.on('click', '.name', fn)`) are faster too: a selector is parsed once per call, or once when a delegated handler is added, instead of once per node, and `hasName()` no longer splits the name into an array. Thanks [@g4lb](https://github.com/g4lb)
+- An invalid selector warns once per `find()` call, or once when a delegated handler is added, instead of once per node
+- Fixed a selector with an empty part, like `'Rect,'`, throwing a `TypeError`. The empty part now warns and matches nothing
+
+## 10.10.0 (2026-11-19)
+
+- Added `Konva.setCanvasBackend()` and `Konva.getCanvasBackend()`: choose the canvas library Konva draws with, and ask which one is active (`null` in Node.js before one is set). A backend set after Konva was used also replaces the context Konva measures text and makes gradients with, and its feature checks. Assigning `Konva.Util.createCanvasElement` directly still works and has the same effect
+- Added `Konva.Util.createDOMMatrix()` and `Konva.Util.createPath2D()`: make these objects for the active canvas library, without the globals. Pattern transforms use it, so node-canvas no longer throws `Expected DOMMatrix` when another library set the global `DOMMatrix`
+- Added `konva/napi-backend` for [`@napi-rs/canvas`](https://github.com/Brooooooklyn/canvas)
+- `konva/skia-backend` supports skia-canvas 4. Note that skia-canvas 4 ignores the `grey` spelling of color names (`gray` works)
+- Konva works in a Web Worker without setup: it draws on `OffscreenCanvas`, and `toBlob()` encodes it. `toDataURL()` and image loading throw an explicit error there
+- `konva/skia-backend` no longer replaces `toString()` of skia-canvas `Canvas`, `Image` and `Path2D` objects
+- An imported Konva sets `window.Konva` only in a browser, and no longer replaces one that is already there. It no longer sets the global `Konva` in Node.js or in a worker. The `konva.js` script build still sets `window.Konva` itself
+- Removed the private `Konva._renderBackend` (use `Konva.getCanvasBackend()`), and the internal exports `getDummyContext` of `konva/lib/shapes/Text` and `isCSSFiltersSupported` of `konva/lib/Context`
 - Fixed `Text` word wrap for Chinese and Japanese: lines break between characters, not only at spaces. Thanks [@b84330808](https://github.com/b84330808)
 - Fixed `Text` word wrap starting a line with a dash. Thanks [@nk-batman21](https://github.com/nk-batman21)
 - Fixed `\r\n` line endings making `Text` lines one space wider. Thanks [@b84330808](https://github.com/b84330808)
+- Fixed `Transform.decompose()` , `getAbsoluteRotation()` and `Transformer` mirroring the rotation of a node with `scaleX` of `0` rotated past 90 degrees. Thanks [@abd1rahmane](https://github.com/abd1rahmane)
 
 ## 10.9.1 (2026-10-31)
 

@@ -697,85 +697,91 @@ export const cValues = [
 // LUT for binomial coefficient arrays per curve order 'n'
 export const binomialCoefficients = [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1]];
 
-export const getCubicArcLength = (xs: number[], ys: number[], t: number) => {
-  const z = t / 2;
+// Integrate the curve speed directly. Both orders use quadrature so a nearly
+// straight quadratic stays well-conditioned.
+function arcLength(t: number, speed: (u: number) => number, start = 0) {
+  const z = (t - start) / 2;
   let sum = 0;
   for (let i = 0; i < tValues20.length; i++) {
-    const correctedT = z * tValues20[i] + z;
-    sum += cValues20[i] * BFunc(xs, ys, correctedT);
+    sum += cValues20[i] * speed(z * tValues20[i] + z + start);
   }
   return z * sum;
-};
-
-// a quadratic elevated to a cubic is the same curve, and the cubic quadrature
-// is stable where the closed form for a quadratic cancels itself out
-export const getQuadraticArcLength = (xs: number[], ys: number[], t = 1) =>
-  getCubicArcLength(
-    [
-      xs[0],
-      xs[0] + (2 / 3) * (xs[1] - xs[0]),
-      xs[2] + (2 / 3) * (xs[1] - xs[2]),
-      xs[2],
-    ],
-    [
-      ys[0],
-      ys[0] + (2 / 3) * (ys[1] - ys[0]),
-      ys[2] + (2 / 3) * (ys[1] - ys[2]),
-      ys[2],
-    ],
-    t
-  );
-
-function BFunc(xs: number[], ys: number[], t: number) {
-  // Interpolate the three derivative control points of a cubic curve.
-  const mt = 1 - t;
-  const a = mt * mt;
-  const b = 2 * mt * t;
-  const c = t * t;
-  const dx =
-    a * (3 * (xs[1] - xs[0])) +
-    b * (3 * (xs[2] - xs[1])) +
-    c * (3 * (xs[3] - xs[2]));
-  const dy =
-    a * (3 * (ys[1] - ys[0])) +
-    b * (3 * (ys[2] - ys[1])) +
-    c * (3 * (ys[3] - ys[2]));
-  return Math.sqrt(dx * dx + dy * dy);
 }
+
+export const getCubicArcLength = (xs: number[], ys: number[], t: number) =>
+  arcLength(t, (u) => {
+    const mt = 1 - u;
+    const a = mt * mt;
+    const b = 2 * mt * u;
+    const c = u * u;
+    const dx =
+      a * (3 * (xs[1] - xs[0])) +
+      b * (3 * (xs[2] - xs[1])) +
+      c * (3 * (xs[3] - xs[2]));
+    const dy =
+      a * (3 * (ys[1] - ys[0])) +
+      b * (3 * (ys[2] - ys[1])) +
+      c * (3 * (ys[3] - ys[2]));
+    return Math.sqrt(dx * dx + dy * dy);
+  });
+
+export const getQuadraticArcLength = (xs: number[], ys: number[], t = 1) => {
+  const ax = xs[1] - xs[0];
+  const ay = ys[1] - ys[0];
+  const bx = xs[2] - xs[1];
+  const by = ys[2] - ys[1];
+  const speed = (u: number) => {
+    const dx = (1 - u) * ax + u * bx;
+    const dy = (1 - u) * ay + u * by;
+    return 2 * Math.sqrt(dx * dx + dy * dy);
+  };
+
+  // When the tangents oppose each other, split at the minimum speed.
+  // A curve that doubles back has a sharp corner in its speed there.
+  if (ax * bx + ay * by < 0) {
+    const dx = ax - bx;
+    const dy = ay - by;
+    const turn = (ax * dx + ay * dy) / (dx * dx + dy * dy);
+    if (turn < t) {
+      return arcLength(turn, speed) + arcLength(t, speed, turn);
+    }
+  }
+  return arcLength(t, speed);
+};
 
 export const t2length = (
   length: number,
   totalLength: number,
-  func: (t: number) => number
+  lengthAt: (t: number) => number
 ): number => {
-  let error = 1;
+  if (length <= 0) return 0;
+  if (length >= totalLength) return 1;
+
+  // Scale the error to the nearer end so short steps survive on long curves.
+  const tolerance = Math.max(
+    1e-9 * Math.min(length, totalLength - length),
+    Number.EPSILON * length
+  );
+  let low = 0;
+  let high = 1;
   let t = length / totalLength;
-  let step = (length - func(t)) / totalLength;
+  let prevT = t < 0.5 ? 0 : 1;
+  let prevLength = prevT * totalLength;
 
-  let numIterations = 0;
-  while (error > 0.001) {
-    const increasedTLength = func(t + step);
-    const increasedTError = Math.abs(length - increasedTLength) / totalLength;
-    if (increasedTError < error) {
-      error = increasedTError;
-      t += step;
-    } else {
-      const decreasedTLength = func(t - step);
-      const decreasedTError = Math.abs(length - decreasedTLength) / totalLength;
-      if (decreasedTError < error) {
-        error = decreasedTError;
-        t -= step;
-      } else {
-        step /= 2;
-      }
-    }
+  for (let i = 0; i < 64; i++) {
+    const current = lengthAt(t);
+    const error = current - length;
+    if (Math.abs(error) <= tolerance) return t;
+    if (error < 0) low = t;
+    else high = t;
 
-    numIterations++;
-    if (numIterations > 500) {
-      break;
-    }
+    // Try a secant step. Bisect if the curve stalls or the step leaves the bracket.
+    const next = t - (error / (current - prevLength)) * (t - prevT);
+    if (next === t) return t;
+    prevT = t;
+    prevLength = current;
+    t = next > low && next < high ? next : (low + high) / 2;
   }
-
   return t;
 };
 

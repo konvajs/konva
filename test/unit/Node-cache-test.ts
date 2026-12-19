@@ -1509,39 +1509,58 @@ describe('Caching', function () {
     assert.equal(circle.getAbsolutePosition().y, 110);
   });
 
-  it('cached node should not have filter canvas until we have a filter', function () {
-    var stage = addStage();
+  it('allocates a filter canvas on first use and reuses it when filters change', function () {
+    const layer = new Konva.Layer();
+    addStage().add(layer);
+    const rect = new Konva.Rect({ width: 10, height: 10, fill: 'red' });
+    layer.add(rect);
 
-    var layer = new Konva.Layer({});
-    stage.add(layer);
-
-    var circle = new Konva.Circle({
-      x: 100,
-      y: 100,
-      radius: 10,
-      fill: 'red',
-      draggable: true,
-      scaleX: 10,
-      scaleY: 10,
+    const allocations = countCalls(Konva.Util, 'createCanvasElement', () => {
+      rect.cache();
+      layer.drawScene();
     });
-    layer.add(circle);
-    circle.cache();
+    assert.equal(allocations, 1, 'only the scene canvas is needed');
 
-    assert.equal(circle._getCanvasCache().filter.width, 0);
-    circle.filters([Konva.Filters.Blur]);
-    layer.draw();
-    assert.equal(
-      circle._getCanvasCache().filter.width,
-      20 * circle._getCanvasCache().filter.pixelRatio
+    const filterAllocations = countCalls(
+      Konva.Util,
+      'createCanvasElement',
+      () => {
+        for (const enabled of [true, false, true]) {
+          rect.filters(enabled ? [Konva.Filters.Invert] : []);
+          layer.drawScene();
+          const pixel = layer.getContext().getImageData(5, 5, 1, 1).data;
+          assert.deepEqual(
+            Array.from(pixel),
+            enabled ? [0, 255, 255, 255] : [255, 0, 0, 255]
+          );
+        }
+      }
     );
-    circle.filters([]);
-    layer.draw();
-    // the filter canvas is kept, so toggling the filters back on does not
-    // reallocate it. clearCache() releases it with the rest of the cache
-    assert.equal(
-      circle._getCanvasCache().filter.width,
-      20 * circle._getCanvasCache().filter.pixelRatio
-    );
+    assert.equal(filterAllocations, 1);
+  });
+
+  it('redraws at the original position after a filter canvas allocation fails', function () {
+    const layer = new Konva.Layer();
+    addStage().add(layer);
+    const rect = new Konva.Rect({ x: 20, width: 10, height: 10, fill: 'red' });
+    layer.add(rect);
+    rect.cache();
+    rect.filters([Konva.Filters.Invert]);
+    const createCanvas = Konva.Util.createCanvasElement;
+    try {
+      Konva.Util.createCanvasElement = () => {
+        throw new Error('No canvas available');
+      };
+      assert.throws(() => layer.drawScene(), 'No canvas available');
+    } finally {
+      Konva.Util.createCanvasElement = createCanvas;
+    }
+    layer.drawScene();
+    const ratio = layer.getCanvas().pixelRatio;
+    const pixel = layer
+      .getContext()
+      .getImageData(25 * ratio, 5 * ratio, 1, 1).data;
+    assert.deepEqual(Array.from(pixel), [0, 255, 255, 255]);
   });
 
   it('hit from cache + global composite', function (done) {

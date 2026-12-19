@@ -415,6 +415,22 @@ describe('Label', function () {
     assert.equal(counter, syncsPerChange);
   });
 
+  it('moving text makes later edits update only its current label', function () {
+    const first = new Konva.Label();
+    const second = new Konva.Label();
+    const firstTag = new Konva.Tag();
+    const secondTag = new Konva.Tag();
+    const text = new Konva.Text({ width: 20 });
+    first.add(firstTag, text);
+    second.add(secondTag, text);
+    first.add(new Konva.Text({ width: 40 }));
+
+    firstTag.x(10);
+    text.width(80);
+    assert.equal(secondTag.width(), 80);
+    assert.equal(firstTag.x(), 10);
+  });
+
   it('Tag.getSelfRect() grows by exactly the pointer on every side', function () {
     var tag = new Konva.Tag({
       width: 100,

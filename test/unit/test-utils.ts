@@ -9,6 +9,8 @@ Konva.showWarnings = true;
 import { imagediff } from './imagediff.ts';
 import type { Layer } from '../../src/Layer.ts';
 import type { Stage } from '../../src/Stage.ts';
+import type { Node } from '../../src/Node.ts';
+import type { CanvasBackend } from '../../src/Util.ts';
 
 export const isNode = typeof global.document === 'undefined';
 export const isBrowser = !isNode;
@@ -174,6 +176,42 @@ export function collectCanvasAllocations(fn: () => void) {
   return allocations.filter(({ width }) => width > 0);
 }
 
+// resolves after the batchDraw() requests made before the call are drawn, as
+// it joins their frame queue
+export const nextFrame = () =>
+  new Promise<void>((resolve) => Konva.Util.requestAnimFrame(resolve));
+
+// collects the errors reported as uncaught, which would fail the test
+export function collectUncaughtErrors() {
+  const errors: unknown[] = [];
+  if (isNode) {
+    // through globalThis, so the browser build does not bundle a polyfill
+    const nodeProcess = globalThis.process;
+    const listeners = nodeProcess.listeners('uncaughtException');
+    const listener = (error: unknown) => errors.push(error);
+    nodeProcess.removeAllListeners('uncaughtException');
+    nodeProcess.on('uncaughtException', listener);
+    return {
+      errors,
+      stop() {
+        nodeProcess.removeListener('uncaughtException', listener);
+        listeners.forEach((l) => nodeProcess.on('uncaughtException', l));
+      },
+    };
+  }
+  const onerror = window.onerror;
+  window.onerror = (message, source, line, column, error) => {
+    errors.push(error);
+    return true;
+  };
+  return {
+    errors,
+    stop() {
+      window.onerror = onerror;
+    },
+  };
+}
+
 // runs fn and returns how many times obj[method] was called meanwhile
 export function countCalls(obj: any, method: string, fn: () => void) {
   const original = obj[method];
@@ -197,6 +235,43 @@ export function createCanvasAndContext() {
   const context = canvas.getContext('2d')!;
   context.scale(Konva.pixelRatio, Konva.pixelRatio);
   return { canvas, context };
+}
+
+// saves the canvas backend before each test of the calling describe() and
+// restores it after
+export function restoreCanvasBackend() {
+  const saved = {} as CanvasBackend;
+  beforeEach(function () {
+    Object.assign(saved, {
+      name: Konva.getCanvasBackend(),
+      createCanvas: Konva.Util.createCanvasElement,
+      createImage: Konva.Util.createImageElement,
+      createDOMMatrix: Konva.Util.createDOMMatrix,
+      createPath2D: Konva.Util.createPath2D,
+    });
+  });
+  afterEach(function () {
+    Konva.setCanvasBackend(saved);
+  });
+  return saved;
+}
+
+// a 10x10 pattern image: left half red, right half blue
+export function stripesCanvas() {
+  const canvas = Konva.Util.createCanvasElement();
+  canvas.width = canvas.height = 10;
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = 'red';
+  context.fillRect(0, 0, 5, 10);
+  context.fillStyle = 'blue';
+  context.fillRect(5, 0, 5, 10);
+  return canvas;
+}
+
+// the color of one pixel of node.toCanvas()
+export function pixelAt(node: Node, x: number, y: number) {
+  const context = node.toCanvas({ pixelRatio: 1 }).getContext('2d')!;
+  return Array.from(context.getImageData(x, y, 1, 1).data);
 }
 
 export function showHit(layer) {

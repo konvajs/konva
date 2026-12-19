@@ -6,7 +6,7 @@ import {
   compareCanvasEdges,
   isNode,
   Konva,
-  nextFrames,
+  nextFrame,
 } from './test-utils.ts';
 import { assert } from 'chai';
 
@@ -1107,7 +1107,7 @@ describe('Isolated groups', function () {
 
   for (const clipType of ['rectangle', 'function', 'Path2D']) {
     it(`limits group compositing to its ${clipType} clip, including transparent source pixels`, function () {
-      if (clipType === 'Path2D' && Konva._renderBackend === 'node-canvas') {
+      if (clipType === 'Path2D' && Konva.getCanvasBackend() === 'node-canvas') {
         // This backend provides a Path2D stub, not native path rendering.
         this.skip();
       }
@@ -1236,7 +1236,8 @@ describe('Isolated groups', function () {
     it(`preserves transformed strokes and perfect drawing on export (shadow=${shadowEnabled})`, function () {
       // Cairo's image shadows depend on bitmap origin and size. Cropped
       // buffers deliberately use browser rendering rules without a fallback.
-      if (shadowEnabled && Konva._renderBackend === 'node-canvas') this.skip();
+      if (shadowEnabled && Konva.getCanvasBackend() === 'node-canvas')
+        this.skip();
       const parent = new Konva.Group({
         x: 110,
         y: 30,
@@ -1367,14 +1368,16 @@ describe('Isolated groups', function () {
     group.add(new Konva.Image({ image, x: 10, y: 10 }));
     layer.add(group);
     stage.add(layer);
-    await nextFrames(2);
+    await nextFrame();
+    await nextFrame();
     assert.equal(pixel(layer.getNativeCanvasElement(), 15, 15)[3], 0);
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
       image.onerror = reject;
       image.src = source.toDataURL();
     });
-    await nextFrames(2);
+    await nextFrame();
+    await nextFrame();
     assert.deepEqual(
       pixel(layer.getNativeCanvasElement(), 15, 15),
       [255, 0, 0, 255]

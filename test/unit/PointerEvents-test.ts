@@ -205,7 +205,7 @@ describe('PointerEvents', function () {
     ]);
   });
 
-  it('stopping a pending mouse drag cancels both click event families', function () {
+  it('stopDrag before dragstart cancels the press without drag or click events', function () {
     const stage = addStage();
     const layer = new Konva.Layer();
     const rect = new Konva.Rect({
@@ -217,12 +217,16 @@ describe('PointerEvents', function () {
     stage.add(layer);
     layer.add(rect);
     layer.draw();
-    const clicks: string[] = [];
-    stage.on('click pointerclick', (e) => clicks.push(e.type));
+    const events: string[] = [];
+    stage.on('dragstart dragend click pointerclick', (e) =>
+      events.push(e.type)
+    );
+    rect.on('mousedown', () => rect.stopDrag());
     simulateMouseDown(stage, { x: 20, y: 20 });
-    rect.stopDrag();
-    simulateMouseUp(stage, { x: 20, y: 20 });
-    assert.deepEqual(clicks, []);
+    simulateMouseMove(stage, { x: 30, y: 20 });
+    simulateMouseUp(stage, { x: 30, y: 20 });
+    assert.deepEqual(events, []);
+    assert.equal(rect.x(), 0);
   });
 
   it('native pointer cancellation also cancels the associated touch tap', function () {

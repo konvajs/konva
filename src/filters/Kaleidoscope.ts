@@ -154,11 +154,11 @@ export const Kaleidoscope: Filter = function (imageData) {
     ySize = imageData.height;
 
   let x, y, xoff, i, r, g, b, a, srcPos, dstPos;
-  let power = Math.round(this.kaleidoscopePower());
+  const requestedPower = Math.round(this.kaleidoscopePower());
   const angle = Math.round(this.kaleidoscopeAngle());
   const offset = Math.floor((xSize * (((angle % 360) + 360) % 360)) / 360);
 
-  if (power < 1) {
+  if (!(requestedPower >= 1 && xSize > 0 && ySize > 0)) {
     return;
   }
 
@@ -173,14 +173,9 @@ export const Kaleidoscope: Filter = function (imageData) {
     polarCenterY: ySize / 2,
   });
 
-  // Determine how big each section will be, if it's too small
-  // make it bigger
-  let minSectionSize = xSize / Math.pow(2, power);
-  while (minSectionSize <= 8) {
-    minSectionSize = minSectionSize * 2;
-    power -= 1;
-  }
-  minSectionSize = Math.ceil(minSectionSize);
+  // Each fold halves the section width, which must stay greater than 8 pixels.
+  const power = Math.min(requestedPower, Math.ceil(Math.log2(xSize / 8)) - 1);
+  const minSectionSize = Math.ceil(xSize / 2 ** power);
   let sectionSize = minSectionSize;
 
   // Copy the offset region to 0
@@ -212,7 +207,7 @@ export const Kaleidoscope: Filter = function (imageData) {
 
   // Perform the actual effect
   for (y = 0; y < ySize; y += 1) {
-    sectionSize = Math.floor(minSectionSize);
+    sectionSize = minSectionSize;
     for (i = 0; i < power; i += 1) {
       for (x = 0; x < sectionSize + 1; x += 1) {
         srcPos = (xSize * y + x) * 4;

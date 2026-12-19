@@ -39,19 +39,25 @@ export function getNumberValidator<T>() {
   }
 }
 
-export function getNumberOrArrayOfNumbersValidator<T>(noOfElements: number) {
+// without noOfElements, an array of any length is valid
+export function getNumberOrArrayOfNumbersValidator<T>(noOfElements?: number) {
+  const arrayType =
+    noOfElements === undefined
+      ? 'Array<number>'
+      : 'Array<number>(' + noOfElements + ')';
   if (Konva.isUnminified) {
     return function (val: T, attr: string): T {
-      let isNumber = Util._isNumber(val);
-      let isValidArray = Util._isArray(val) && val.length == noOfElements;
+      const isNumber = Util._isNumber(val);
+      const isValidArray =
+        Util._isArray(val) &&
+        (noOfElements === undefined || val.length === noOfElements);
       if (!isNumber && !isValidArray) {
         Util.warn(
           _formatValue(val) +
             ' is a not valid value for "' +
             attr +
-            '" attribute. The value should be a number or Array<number>(' +
-            noOfElements +
-            ')'
+            '" attribute. The value should be a number or ' +
+            arrayType
         );
       }
       return val;

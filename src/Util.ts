@@ -2,20 +2,8 @@ import { Konva } from './Global.ts';
 import type { Context } from './Context.ts';
 import type { IRect, RGB, Vector2d } from './types.ts';
 
-const NODE_ERROR = `Konva.js unsupported environment.
-
-Looks like you are trying to use Konva.js in Node.js environment (or in a Web Worker), because "document" object is undefined.
-
-To use Konva.js in Node.js environment, you need to use the "canvas-backend" or "skia-backend" module.
-
-bash: npm install canvas
-js: import "konva/canvas-backend";
-
-or
-
-bash: npm install skia-canvas
-js: import "konva/skia-backend";
-`;
+const NODE_ERROR =
+  'Konva needs a canvas outside the browser. Import "konva/canvas-backend", "konva/skia-backend" or "konva/napi-backend", or call Konva.setCanvasBackend().';
 const ensureBrowser = () => {
   if (typeof document === 'undefined') {
     throw new Error(NODE_ERROR);
@@ -296,13 +284,11 @@ export class Transform {
       result.skewX = delta && (a * c + b * d) / delta;
       result.skewY = 0;
     } else if (c != 0 || d != 0) {
-      const s = Math.sqrt(c * c + d * d);
-      result.rotation =
-        Math.PI / 2 - (d > 0 ? Math.acos(-c / s) : -Math.acos(c / s));
-      result.scaleX = delta / s;
-      result.scaleY = s;
-      result.skewX = 0;
-      result.skewY = delta && (a * c + b * d) / delta;
+      // a = b = 0: the x axis is collapsed, so scaleX and the skew stay 0 and
+      // only the y axis, the scaled unit vector (-sin, cos), carries the
+      // rotation. "+ 0" turns the -0 that atan2 gives for a zero angle into 0
+      result.rotation = Math.atan2(-c, d) + 0;
+      result.scaleY = Math.sqrt(c * c + d * d);
     } else {
       // a = b = c = d = 0
     }
@@ -314,8 +300,7 @@ export class Transform {
 }
 
 // CONSTANTS
-const OBJECT_ARRAY = '[object Array]',
-  OBJECT_NUMBER = '[object Number]',
+const OBJECT_NUMBER = '[object Number]',
   OBJECT_STRING = '[object String]',
   OBJECT_BOOLEAN = '[object Boolean]',
   PI_OVER_DEG180 = Math.PI / 180,
@@ -476,8 +461,6 @@ const OBJECT_ARRAY = '[object Array]',
     yellow: [255, 255, 0],
     yellowgreen: [154, 205, 50],
   };
-// Cache for canvas farbling detection
-let _isCanvasFarblingActive: boolean | null = null;
 
 // A stage may be rendered in another window than the one Konva was imported
 // into, and a window that is not visible gives almost no frames. So frames are
@@ -494,7 +477,6 @@ const requestFrame = (win: any, f: Function) => {
     setTimeout(f, 16); // 60fps ≈ 16.67ms per frame
   }
 };
-const capitalizeCache = new Map<string, string>();
 
 // the common ancestor of every typed array
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray#description
@@ -563,15 +545,13 @@ export const Util = {
   _isElement(obj: any): obj is Element {
     return !!(obj && obj.nodeType == 1);
   },
-  _isFunction(obj: any) {
-    return !!(obj && obj.constructor && obj.call && obj.apply);
+  _isFunction(obj: unknown): obj is Function {
+    return typeof obj === 'function';
   },
   _isPlainObject(obj: any) {
     return !!obj && obj.constructor === Object;
   },
-  _isArray(obj: any): obj is Array<any> {
-    return Object.prototype.toString.call(obj) === OBJECT_ARRAY;
-  },
+  _isArray: Array.isArray,
   _isNumber(obj: any): obj is number {
     return (
       Object.prototype.toString.call(obj) === OBJECT_NUMBER &&
@@ -590,7 +570,7 @@ export const Util = {
     return val instanceof Object;
   },
   isValidSelector(selector: any) {
-    if (typeof selector !== 'string') {
+    if (typeof selector !== 'string' || !selector) {
       return false;
     }
     const firstChar = selector[0];
@@ -621,25 +601,55 @@ export const Util = {
       animQueues.set(target, queue);
       requestFrame(target, function () {
         animQueues.delete(target);
-        queue!.forEach(function (cb) {
-          cb();
-        });
+        // a callback that throws does not drop the ones after it, which would
+        // wait for a frame that never comes
+        queue!.forEach((cb) => Util._callReportingError(cb));
       });
     }
     queue.push(callback);
   },
+  // calls fn and returns its result. An error it throws is rethrown in a
+  // microtask, so it is still reported as uncaught, but the caller goes on
+  _callReportingError(fn: Function) {
+    try {
+      return fn();
+    } catch (e) {
+      queueMicrotask(() => {
+        throw e;
+      });
+    }
+  },
   createCanvasElement() {
     ensureBrowser();
-    const canvas = document.createElement('canvas');
-    // on some environments canvas.style is readonly
-    try {
-      (canvas as any).style = canvas.style || {};
-    } catch (e) {}
-    return canvas;
+    return document.createElement('canvas');
   },
   createImageElement() {
     ensureBrowser();
     return document.createElement('img');
+  },
+  /**
+   * Make a DOMMatrix of the canvas library Konva draws with. Without a createDOMMatrix
+   * in Konva.setCanvasBackend(), the class comes from the library's own context.
+   * @method
+   * @memberof Konva.Util
+   * @param {Array} [init] the six numbers a, b, c, d, e, f
+   * @returns {DOMMatrix}
+   */
+  createDOMMatrix(init?: number[]): DOMMatrix {
+    // node-canvas accepts only its own DOMMatrix, so the global one may not fit
+    const Matrix = getDummyContext().getTransform().constructor;
+    return new (Matrix as typeof DOMMatrix)(init);
+  },
+  /**
+   * Make a Path2D of the canvas library Konva draws with, for example for a clipFunc.
+   * Without a createPath2D in Konva.setCanvasBackend(), it is the global Path2D.
+   * @method
+   * @memberof Konva.Util
+   * @param {String} [path] SVG path data
+   * @returns {Path2D}
+   */
+  createPath2D(path?: string): Path2D {
+    return new Path2D(path);
   },
   /*
    * arg can be an image object or image data
@@ -693,17 +703,14 @@ export const Util = {
    * @memberof Konva.Util
    * @returns {Boolean}
    */
-  isCanvasFarblingActive() {
-    if (_isCanvasFarblingActive !== null) {
-      return _isCanvasFarblingActive;
-    }
-
-    if (typeof document === 'undefined') {
-      _isCanvasFarblingActive = false;
+  isCanvasFarblingActive: _perCanvasBackend((): boolean => {
+    let c: HTMLCanvasElement;
+    try {
+      c = Util.createCanvasElement();
+    } catch (e) {
+      // no canvas to read, e.g. Node.js without a backend
       return false;
     }
-
-    const c = this.createCanvasElement();
     c.width = 10;
     c.height = 10;
     const ctx = c.getContext('2d', {
@@ -727,11 +734,9 @@ export const Util = {
         break;
       }
     }
-
-    _isCanvasFarblingActive = isFarbling;
-    this.releaseCanvas(c);
-    return _isCanvasFarblingActive;
-  },
+    Util.releaseCanvas(c);
+    return isFarbling;
+  }),
   /**
    * Get a random color for hit detection (snapped to the hit color grid)
    * @method
@@ -1028,13 +1033,8 @@ export const Util = {
   _getRotation(radians: number) {
     return Konva.angleDeg ? Util.radToDeg(radians) : radians;
   },
-  // Memoized — called per-attr per setAttrs; input vocabulary is bounded.
   _capitalize(str: string) {
-    const cached = capitalizeCache.get(str);
-    if (cached !== undefined) return cached;
-    const out = str.charAt(0).toUpperCase() + str.slice(1);
-    capitalizeCache.set(str, out);
-    return out;
+    return str.charAt(0).toUpperCase() + str.slice(1);
   },
   throw(str: string): never {
     throw new Error(KONVA_ERROR + str);
@@ -1291,44 +1291,148 @@ export const Util = {
     cornerRadius: number | number[]
   ) {
     radius = Math.abs(radius);
+    // the share of an edge that a corner's arc covers, from the corner: half
+    // an edge at a cornerRadius of radius / 2, where the arcs of neighbouring
+    // corners meet and make the inscribed circle
+    const share = (i: number) => {
+      const value =
+        typeof cornerRadius === 'number'
+          ? cornerRadius
+          : (cornerRadius[i] ?? 0);
+      return Math.min(Math.max(value / radius, 0), 0.5);
+    };
+    // an edge is 2 * radius * sin(π / sides) long and an arc of radius r
+    // touches it r * tan(π / sides) from the corner
+    const arcRadiusPerShare = 2 * radius * Math.cos(Math.PI / sides);
+    // start where the first arc does: at the first corner without rounding,
+    // like the path of a polygon without cornerRadius
+    const first = points[0];
+    const last = points[sides - 1];
+    const s = share(0);
+    context.moveTo(
+      first.x + (last.x - first.x) * s,
+      first.y + (last.y - first.y) * s
+    );
     for (let i = 0; i < sides; i++) {
-      const prev = points[(i - 1 + sides) % sides];
-      const curr = points[i];
       const next = points[(i + 1) % sides];
-      const vec1 = { x: curr.x - prev.x, y: curr.y - prev.y };
-      const vec2 = { x: next.x - curr.x, y: next.y - curr.y };
-      const len1 = Math.hypot(vec1.x, vec1.y);
-      const len2 = Math.hypot(vec2.x, vec2.y);
-      let currCornerRadius;
-      if (typeof cornerRadius === 'number') {
-        currCornerRadius = cornerRadius;
-      } else {
-        currCornerRadius = i < cornerRadius.length ? cornerRadius[i] : 0;
-      }
-      // a negative corner radius would throw in context.arcTo()
-      currCornerRadius = Math.max(currCornerRadius, 0);
-      const maxCornerRadius = radius * Math.cos(Math.PI / sides);
-      // cornerRadius creates perfect circle at 1/2 radius
-      currCornerRadius =
-        maxCornerRadius * Math.min(1, (currCornerRadius / radius) * 2);
-      const normalVec1 = { x: vec1.x / len1, y: vec1.y / len1 };
-      const normalVec2 = { x: vec2.x / len2, y: vec2.y / len2 };
-      const p1 = {
-        x: curr.x - normalVec1.x * currCornerRadius,
-        y: curr.y - normalVec1.y * currCornerRadius,
-      };
-      const p2 = {
-        x: curr.x + normalVec2.x * currCornerRadius,
-        y: curr.y + normalVec2.y * currCornerRadius,
-      };
-      if (i === 0) {
-        context.moveTo(p1.x, p1.y);
-      } else {
-        context.lineTo(p1.x, p1.y);
-      }
-      context.arcTo(curr.x, curr.y, p2.x, p2.y, currCornerRadius);
+      // arcTo also draws the edge up to the arc, and takes only the direction
+      // to the next corner from its second point
+      context.arcTo(
+        points[i].x,
+        points[i].y,
+        next.x,
+        next.y,
+        share(i) * arcRadiusPerShare
+      );
     }
   },
 };
+
+export interface CanvasBackend {
+  /** what Konva.getCanvasBackend() reports */
+  name: string;
+  /** makes a canvas with a 2d context; Konva sets its size */
+  createCanvas: () => object;
+  /** makes an image that loads from its src; without it Konva can not load images */
+  createImage?: () => object;
+  /** makes a DOMMatrix; by default its class comes from the canvas */
+  createDOMMatrix?: (init?: number[]) => object;
+  /** makes a Path2D; by default the global Path2D */
+  createPath2D?: (path?: string) => object;
+}
+
+let activeBackend = { name: 'web', createCanvas: Util.createCanvasElement };
+const { createDOMMatrix, createPath2D } = Util;
+
+/**
+ * Set the canvas library Konva draws with: Konva makes every canvas and image through it.
+ * Applies to everything Konva creates afterwards, including the context it measures text
+ * and makes gradients with. Stages and nodes created before keep their canvases, so
+ * create them again after a switch.
+ * @method
+ * @name Konva.setCanvasBackend
+ * @param {Object} backend
+ * @param {String} backend.name reported by Konva.getCanvasBackend()
+ * @param {Function} backend.createCanvas returns a new canvas
+ * @param {Function} [backend.createImage] returns a new image
+ * @param {Function} [backend.createDOMMatrix] returns a new DOMMatrix, see Konva.Util.createDOMMatrix
+ * @param {Function} [backend.createPath2D] returns a new Path2D, see Konva.Util.createPath2D
+ * @example
+ * import { Canvas, Image } from '@napi-rs/canvas';
+ * Konva.setCanvasBackend({
+ *   name: 'my-napi-rs',
+ *   createCanvas: () => new Canvas(300, 150),
+ *   createImage: () => new Image(),
+ * });
+ */
+export function setCanvasBackend(backend: CanvasBackend) {
+  const { name, createCanvas, createImage } = backend;
+  Util.createCanvasElement = createCanvas as () => HTMLCanvasElement;
+  Util.createDOMMatrix = (backend.createDOMMatrix ??
+    createDOMMatrix) as typeof createDOMMatrix;
+  Util.createPath2D = (backend.createPath2D ??
+    createPath2D) as typeof createPath2D;
+  Util.createImageElement = createImage
+    ? (createImage as () => HTMLImageElement)
+    : () => {
+        throw new Error(
+          `Konva: the "${name}" canvas backend has no createImage(), so it can not load images.`
+        );
+      };
+  activeBackend = { name, createCanvas: Util.createCanvasElement };
+}
+
+/**
+ * The name of the canvas backend Konva draws with: "web" in a browser, "offscreen-canvas" in a
+ * Web Worker, the name given to Konva.setCanvasBackend(), "custom" when
+ * Konva.Util.createCanvasElement was replaced directly, or null when there is none, as in
+ * Node.js before a backend is set.
+ * @method
+ * @name Konva.getCanvasBackend
+ * @returns {String|null}
+ */
+export function getCanvasBackend(): string | null {
+  if (Util.createCanvasElement !== activeBackend.createCanvas) {
+    return 'custom';
+  }
+  // checked on each call: a document can appear after Konva loads (jsdom)
+  return activeBackend.name === 'web' && typeof document === 'undefined'
+    ? null
+    : activeBackend.name;
+}
+
+// a Web Worker has no document, but it has OffscreenCanvas
+if (typeof document === 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+  setCanvasBackend({
+    name: 'offscreen-canvas',
+    createCanvas: () => new OffscreenCanvas(300, 150),
+    createImage: () => {
+      throw new Error(
+        'Konva: a Web Worker has no image element. Load the image with createImageBitmap() and pass the ImageBitmap to Konva.Image.'
+      );
+    },
+  });
+}
+
+// A value Konva computes from a canvas, such as a feature check, belongs to
+// the library that made the canvas. It is recomputed when the canvas factory
+// changes, by setCanvasBackend() or by assigning Util.createCanvasElement
+export function _perCanvasBackend<T>(compute: () => T): () => T {
+  let factory: unknown;
+  let value: T;
+  return () => {
+    if (factory !== Util.createCanvasElement) {
+      value = compute();
+      factory = Util.createCanvasElement;
+    }
+    return value;
+  };
+}
+
+// The context Konva measures text and makes gradients and patterns with. A
+// gradient from one canvas library is ignored by the context of another
+export const getDummyContext = _perCanvasBackend(
+  () => Util.createCanvasElement().getContext('2d') as CanvasRenderingContext2D
+);
 
 export type AnyString<T> = T | (string & {});

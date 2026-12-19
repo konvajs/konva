@@ -2,6 +2,7 @@ import { Util } from './Util.ts';
 import { Factory } from './Factory.ts';
 import type { ContainerConfig } from './Container.ts';
 import { Container } from './Container.ts';
+import { Node } from './Node.ts';
 import { Konva } from './Global.ts';
 import { SceneCanvas, HitCanvas } from './Canvas.ts';
 import type { GetSet, Vector2d } from './types.ts';
@@ -193,7 +194,12 @@ export class Stage extends Container<Layer, StageConfig> {
     this._buildDOM();
     this._bindContentEvents();
     stages.push(this);
-    this.on('widthChange.konva heightChange.konva', this._resizeDOM);
+    // size() and setAttrs() are one update batch, so the canvases are resized
+    // once, when it ends. Bound, so the batch keeps one callback per stage
+    this._resizeDOM = this._resizeDOM.bind(this);
+    this.on('widthChange.konva heightChange.konva', () =>
+      Node._runAfterUpdateBatch(this._resizeDOM)
+    );
     this.on('visibleChange.konva', this._checkVisibility);
     this.on(
       'clipWidthChange.konva clipHeightChange.konva clipFuncChange.konva',
@@ -205,10 +211,8 @@ export class Stage extends Container<Layer, StageConfig> {
   }
 
   _validateAdd(child) {
-    const isLayer = child.getType() === 'Layer';
-    const isFastLayer = child.getType() === 'FastLayer';
-    const valid = isLayer || isFastLayer;
-    if (!valid) {
+    const type = child.getType();
+    if (type !== 'Layer' && type !== 'FastLayer') {
       Util.throw('You may only add layers to the stage.');
     }
   }
@@ -426,7 +430,7 @@ export class Stage extends Container<Layer, StageConfig> {
     // set layer dimensions
     this.children.forEach((layer) => {
       layer._setSize({ width, height });
-      layer.draw();
+      layer._drawSceneBeforePaint();
     });
   }
   add(layer: Layer, ...rest) {
@@ -437,6 +441,8 @@ export class Stage extends Container<Layer, StageConfig> {
       return this;
     }
     super.add(layer);
+    // An add or draw listener can transfer the layer to another stage.
+    if (layer.getStage() !== this) return this;
 
     const length = this.children.length;
     if (length > MAX_LAYERS_NUMBER) {
@@ -451,7 +457,7 @@ export class Stage extends Container<Layer, StageConfig> {
     // draw layer and append canvas to container
     layer.draw();
 
-    if (Konva.isBrowser) {
+    if (Konva.isBrowser && layer.getStage() === this) {
       this.content.appendChild(layer.canvas._canvas);
     }
 
@@ -1112,6 +1118,11 @@ export class Stage extends Container<Layer, StageConfig> {
     this.children?.forEach(function (layer) {
       layer.batchDraw();
     });
+    return this;
+  }
+  // each layer draws itself, so the draw serves its pending batchDraw()
+  draw() {
+    this.children.forEach((layer) => layer.draw());
     return this;
   }
 

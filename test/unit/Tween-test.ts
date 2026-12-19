@@ -3,65 +3,27 @@ import { assert } from 'chai';
 import { addStage, Konva } from './test-utils.ts';
 
 describe('Tween', function () {
-  // ======================================================
-  it('tween node', function (done) {
-    var stage = addStage();
-
-    var layer = new Konva.Layer();
-
-    var circle = new Konva.Circle({
-      x: 100,
-      y: stage.height() / 2,
-      radius: 70,
-      fill: 'green',
-      stroke: 'blue',
-      strokeWidth: 4,
-    });
-
+  it('publishes tween ownership and finishes at the requested position', function (done) {
+    const layer = new Konva.Layer();
+    const circle = new Konva.Circle();
     layer.add(circle);
-    stage.add(layer);
-
-    var finishCount = 0;
-    var onFinish = function () {
-      assert(++finishCount <= 1, 'finishCount should not exceed 1');
-      done();
-    };
-
-    var tweens = 0;
-    var attrs = 0;
-
-    for (var key in Konva.Tween.tweens) {
-      tweens++;
-    }
-    for (var key in Konva.Tween.attrs) {
-      attrs++;
-    }
-
-    assert.equal(tweens, 0);
-    assert.equal(attrs, 0);
-
-    var tween = new Konva.Tween({
+    addStage().add(layer);
+    const tween = new Konva.Tween({
       node: circle,
       duration: 0.2,
       x: 200,
       y: 100,
-      onFinish: onFinish,
+      onFinish() {
+        assert.deepEqual(circle.position(), { x: 200, y: 100 });
+        done();
+      },
     }).play();
 
-    var tweens = 0;
-    var attrs = 0;
-    for (var key in Konva.Tween.tweens) {
-      tweens++;
-    }
-    for (var key in Konva.Tween.attrs[circle._id][tween._id]) {
-      attrs++;
-    }
-
-    assert.equal(tweens, 1);
-    assert.equal(attrs, 2);
-
-    assert.notEqual(Konva.Tween.attrs[circle._id][tween._id].x, undefined);
-    assert.notEqual(Konva.Tween.attrs[circle._id][tween._id].y, undefined);
+    assert.deepEqual(Konva.Tween.tweens[circle._id], {
+      x: tween._id,
+      y: tween._id,
+    });
+    assert.hasAllKeys(Konva.Tween.attrs[circle._id][tween._id], ['x', 'y']);
   });
 
   // ======================================================
@@ -135,25 +97,51 @@ describe('Tween', function () {
     }, 60);
   });
 
-  it('tween to a color it can not parse tells which color it is', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    var circle = new Konva.Circle({
-      x: 100,
-      y: stage.height() / 2,
-      radius: 70,
-      fill: 'red',
-    });
+  it('an invalid replacement tween reports its color and preserves the previous tween', function () {
+    const layer = new Konva.Layer();
+    const circle = new Konva.Circle({ x: 100, fill: 'red' });
     layer.add(circle);
-    stage.add(layer);
+    addStage().add(layer);
 
+    const original = new Konva.Tween({ node: circle, x: 200, fill: 'green' });
     assert.throws(function () {
       new Konva.Tween({
         node: circle,
-        duration: 0.1,
+        x: 300,
         fill: 'rgb(a, b, c)',
       });
     }, /can not tween the color "rgb\(a, b, c\)"/);
+    original.finish();
+    assert.equal(circle.x(), 200);
+    assert.equal(circle.fill(), 'green');
+    original.destroy();
+    assert.isUndefined(Konva.Tween.attrs[circle._id]);
+    assert.isUndefined(Konva.Tween.tweens[circle._id]);
+  });
+
+  it('a failing easing preserves a newer tween created during initialization', function () {
+    const layer = new Konva.Layer();
+    const circle = new Konva.Circle();
+    layer.add(circle);
+    addStage().add(layer);
+    const original = new Konva.Tween({ node: circle, x: 10, y: 20 });
+    let replacement: typeof original;
+    assert.throws(
+      () =>
+        new Konva.Tween({
+          node: circle,
+          x: 30,
+          y: 40,
+          easing() {
+            replacement = new Konva.Tween({ node: circle, x: 50 });
+            throw new Error('bad easing');
+          },
+        }),
+      /bad easing/
+    );
+    replacement!.finish();
+    original.finish();
+    assert.deepEqual(circle.position(), { x: 50, y: 20 });
   });
 
   it('color tweening', function (done) {
@@ -193,6 +181,42 @@ describe('Tween', function () {
 
     tween.seek(0);
     tween.play();
+  });
+
+  it('a finished or reset color tween holds the requested colors, not the interpolated ones', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var circle = new Konva.Circle({
+      radius: 70,
+      fill: 'blue',
+      stroke: '#00ff00',
+      shadowColor: 'hsl(0, 100%, 50%)',
+    });
+    layer.add(circle);
+    stage.add(layer);
+
+    var tween = new Konva.Tween({
+      node: circle,
+      duration: 0.1,
+      fill: 'green',
+      stroke: 'hsl(120, 50%, 50%)',
+      shadowColor: '#0000ff80',
+    });
+    assert.equal(circle.fill(), 'blue');
+
+    tween.seek(0.05);
+    assert.equal(circle.fill(), 'rgba(0,64,128,1)');
+
+    tween.finish();
+    assert.equal(circle.fill(), 'green');
+    assert.equal(circle.stroke(), 'hsl(120, 50%, 50%)');
+    assert.equal(circle.shadowColor(), '#0000ff80');
+
+    tween.reset();
+    assert.equal(circle.fill(), 'blue');
+    assert.equal(circle.stroke(), '#00ff00');
+    assert.equal(circle.shadowColor(), 'hsl(0, 100%, 50%)');
+    tween.destroy();
   });
 
   it('gradient tweening', function (done) {
@@ -497,7 +521,7 @@ describe('Tween', function () {
     }, 300);
   });
 
-  it('destroying a node destroys its tweens', function () {
+  it('destroying a node releases its running and finished tweens', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
     stage.add(layer);
@@ -510,13 +534,38 @@ describe('Tween', function () {
       x: 100,
       yoyo: true,
     });
+    const finished = new Konva.Tween({ node: circle, y: 200 }).finish();
+    circle.on('destroy', () => finished.reset());
     tween.play();
     assert.equal(tween.anim.isRunning(), true);
 
     circle.destroy();
+    assert.equal(circle.y(), 50);
     assert.equal(tween.anim.isRunning(), false);
     assert.equal(Konva.Tween.tweens[circle._id], undefined);
     assert.equal(Konva.Tween.attrs[circle._id], undefined);
+  });
+
+  it('a paused tween survives a synthetic destroy event and an aborted destruction', function () {
+    const layer = new Konva.Layer();
+    const circle = new Konva.Circle();
+    layer.add(circle);
+    addStage().add(layer);
+    const tween = new Konva.Tween({ node: circle, x: 100, duration: 1 });
+    circle.fire('destroy');
+    tween.seek(0.5);
+    assert.equal(circle.x(), 50);
+
+    circle.on('destroy.abort', () => {
+      throw new Error('stop destruction');
+    });
+    try {
+      assert.throws(() => circle.destroy(), /stop destruction/);
+    } finally {
+      circle.off('destroy.abort');
+    }
+    tween.finish();
+    assert.equal(circle.x(), 100);
   });
 
   it('a tween is held by its node only while it runs', function () {
@@ -577,6 +626,29 @@ describe('Tween', function () {
       Object.keys(circle.attrs).filter((key) => /^(scale|offset)\d/.test(key)),
       []
     );
+    tween.destroy();
+  });
+
+  it('tweens position and size through x, y, width and height', function () {
+    const rect = new Konva.Rect({ x: 20, y: 10, width: 80, height: 40 });
+    new Konva.Layer().add(rect);
+    const tween = new Konva.Tween({
+      node: rect,
+      duration: 1,
+      position: { x: 100, y: 50 },
+      size: { width: 160, height: 80 },
+    });
+
+    tween.seek(0.5);
+    assert.deepEqual(rect.position(), { x: 60, y: 30 });
+    assert.deepEqual(rect.size(), { width: 120, height: 60 });
+    tween.finish();
+    assert.deepEqual(rect.getAttrs(), {
+      x: 100,
+      y: 50,
+      width: 160,
+      height: 80,
+    });
     tween.destroy();
   });
 
@@ -807,6 +879,29 @@ describe('Tween', function () {
     tweenBack.reset();
     assert.deepEqual(rect.cornerRadius(), [10, 20, 30, 40]);
     tweenBack.destroy();
+  });
+
+  it('back easings finish and reset at the exact values', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+
+    for (const easing of ['BackEaseIn', 'BackEaseOut', 'BackEaseInOut']) {
+      var rect = new Konva.Rect({ x: 0, y: 30, width: 10, height: 10 });
+      layer.add(rect);
+      var tween = new Konva.Tween({
+        node: rect,
+        duration: 1,
+        x: 100,
+        y: 0,
+        easing: Konva.Easings[easing],
+      });
+      tween.finish();
+      assert.deepEqual(rect.position(), { x: 100, y: 0 }, easing);
+      tween.reset();
+      assert.deepEqual(rect.position(), { x: 0, y: 30 }, easing);
+      tween.destroy();
+    }
   });
 
   it('node.to() returns the tween', function () {

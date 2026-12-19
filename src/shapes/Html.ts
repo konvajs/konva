@@ -169,7 +169,7 @@ export class Html extends Shape<HtmlConfig> {
   constructor(config?: HtmlConfig) {
     super(config);
     this.on('elementChange.konva', (evt: any) => {
-      this._detach(evt.oldVal);
+      this._releaseElement(evt.oldVal);
       this._applySize();
     });
     this.on('widthChange.konva heightChange.konva', this._applySize);
@@ -201,13 +201,13 @@ export class Html extends Shape<HtmlConfig> {
     const stage = this.getStage();
     const host = stage && this.element() ? getHost(stage) : null;
     if (host !== this._host) {
-      this._detach();
+      this._releaseElement();
       this._host = host;
       host?.add(this);
     }
     return host;
   }
-  _detach(element = this.element()) {
+  _releaseElement(element = this.element()) {
     this._host?.remove(this, element!);
     this._host = null;
     this._elementWidth = this._elementHeight = 0;
@@ -305,7 +305,7 @@ export class Html extends Shape<HtmlConfig> {
     return super.clone({ element: this.element()?.cloneNode(true), ...obj });
   }
   destroy() {
-    this._detach();
+    this._releaseElement();
     return super.destroy();
   }
 

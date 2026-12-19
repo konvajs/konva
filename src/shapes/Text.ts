@@ -1,4 +1,4 @@
-import { Util } from '../Util.ts';
+import { Util, _perCanvasBackend, getDummyContext } from '../Util.ts';
 import type { Context, SceneContext } from '../Context.ts';
 import { Factory } from '../Factory.ts';
 import type { ShapeConfig } from '../Shape.ts';
@@ -79,6 +79,10 @@ const AUTO = 'auto',
   CHANGE_KONVA = 'Change.konva',
   CONTEXT_2D = '2d',
   DASH = '-',
+  // invisible break opportunities: a soft hyphen shows a dash only when a
+  // line ends at it, a zero-width space never shows
+  SOFT_HYPHEN = '\u00AD',
+  ZERO_WIDTH_SPACE = '\u200B',
   LEFT = 'left',
   TEXT = 'text',
   TEXT_UPPER = 'Text',
@@ -124,12 +128,8 @@ const AUTO = 'auto',
 // This feature check detects that bug so we can work around it with a buffer canvas.
 // Not covered by automated tests (our CI doesn't run Safari).
 // Once Safari fixes the issue this check can be removed.
-let _shadowOpacityBuggy: boolean | null = null;
-function hasShadowOpacityBug(): boolean {
-  if (_shadowOpacityBuggy !== null) {
-    return _shadowOpacityBuggy;
-  }
-  _shadowOpacityBuggy = false;
+const hasShadowOpacityBug = _perCanvasBackend(() => {
+  let buggy = false;
   let c;
   try {
     c = Util.createCanvasElement();
@@ -148,7 +148,7 @@ function hasShadowOpacityBug(): boolean {
       const data = ctx.getImageData(0, 0, 10, 10).data;
       for (let i = 3; i < data.length; i += 4) {
         if (data[i] > 0) {
-          _shadowOpacityBuggy = true;
+          buggy = true;
           break;
         }
       }
@@ -160,8 +160,8 @@ function hasShadowOpacityBug(): boolean {
       Util.releaseCanvas(c);
     }
   }
-  return _shadowOpacityBuggy;
-}
+  return buggy;
+});
 
 function normalizeFontFamily(fontFamily: string) {
   return fontFamily
@@ -176,17 +176,6 @@ function normalizeFontFamily(fontFamily: string) {
       return family;
     })
     .join(', ');
-}
-
-let dummyContext: CanvasRenderingContext2D;
-export function getDummyContext() {
-  if (dummyContext) {
-    return dummyContext;
-  }
-  dummyContext = Util.createCanvasElement().getContext(
-    CONTEXT_2D
-  ) as CanvasRenderingContext2D;
-  return dummyContext;
 }
 
 function _fillFunc(this: Text, context: Context) {
@@ -637,15 +626,12 @@ export class Text extends Shape<TextConfig> {
       normalizeFontFamily(this.fontFamily())
     );
   }
-  _addTextLine(line: string) {
-    const align = this.align();
-    if (align === JUSTIFY) {
-      line = line.trim();
-    }
-    const width = this._getTextWidth(line);
+  _addTextLine(line: string, measuredWidth?: number) {
+    const text = this.align() === JUSTIFY ? line.trim() : line;
+    const width = text === line ? measuredWidth : undefined;
     return this.textArr.push({
-      text: line,
-      width: width,
+      text,
+      width: width ?? this._getTextWidth(text),
       lastInParagraph: false,
     });
   }
@@ -697,9 +683,8 @@ export class Text extends Shape<TextConfig> {
       ? this._getTextWidth(ELLIPSIS)
       : 0;
     for (let i = 0, max = lines.length; i < max; ++i) {
-      let line = lines[i];
-
-      let lineWidth = this._getTextWidth(line);
+      const line = lines[i];
+      const lineWidth = this._getTextWidth(line);
       if (fixedWidth && lineWidth > maxWidth) {
         /*
          * if width is fixed and line does not fit entirely
@@ -710,10 +695,13 @@ export class Text extends Shape<TextConfig> {
         let start = 0;
         const text = (end: number) => graphemes.slice(start, end).join('');
         // a line can end before or at a space, after a dash (never before
-        // one), or next to a Chinese or Japanese character
+        // one), at a soft hyphen or a zero-width space, or next to a Chinese
+        // or Japanese character
         const isBreak = (i: number) =>
           graphemes[i] === SPACE ||
           graphemes[i + 1] === SPACE ||
+          graphemes[i] === SOFT_HYPHEN ||
+          graphemes[i] === ZERO_WIDTH_SPACE ||
           (graphemes[i] === DASH && graphemes[i + 1] !== DASH) ||
           ((CJK.test(graphemes[i]) || CJK.test(graphemes[i + 1])) &&
             !NO_LINE_START.test(graphemes[i + 1]) &&
@@ -777,17 +765,31 @@ export class Text extends Shape<TextConfig> {
             }
             break;
           }
+          let hyphenated = false;
           if (wrapAtWord) {
+            // a line that ends at a soft hyphen shows a dash, which must fit too
+            const hyphenFits = (i: number) =>
+              this._getTextWidth(text(i) + DASH, i - start + 1) + extraWidth <=
+              maxWidth;
             // end the line at its last break opportunity
             let wrapIndex = low - 1;
-            while (wrapIndex >= start && !isBreak(wrapIndex)) {
+            while (
+              wrapIndex >= start &&
+              !(
+                isBreak(wrapIndex) &&
+                (graphemes[wrapIndex] !== SOFT_HYPHEN || hyphenFits(wrapIndex))
+              )
+            ) {
               wrapIndex--;
             }
             if (wrapIndex >= start) {
               low = wrapIndex + 1;
+              hyphenated = graphemes[wrapIndex] === SOFT_HYPHEN;
             }
           }
-          this._addTextLine(text(low).trimRight());
+          this._addTextLine(
+            hyphenated ? text(low - 1) + DASH : text(low).trimRight()
+          );
           currentHeightPx += lineHeightPx;
 
           if (this._shouldHandleEllipsis(currentHeightPx)) {
@@ -806,7 +808,7 @@ export class Text extends Shape<TextConfig> {
         }
       } else {
         // element width is automatically adjusted to max line width
-        this._addTextLine(line);
+        this._addTextLine(line, lineWidth);
         currentHeightPx += lineHeightPx;
         if (
           fixedHeight &&

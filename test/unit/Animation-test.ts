@@ -1,6 +1,11 @@
 import { assert } from 'chai';
 
-import { addStage, Konva } from './test-utils.ts';
+import {
+  addStage,
+  collectUncaughtErrors,
+  Konva,
+  nextFrame,
+} from './test-utils.ts';
 
 describe('Animation', function () {
   // ======================================================
@@ -176,5 +181,70 @@ describe('Animation', function () {
     anim.stop();
 
     assert.equal(calls, 1);
+  });
+
+  it('draws the state of a frame once, before that frame is painted', async function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var rect = new Konva.Rect({ width: 2, height: 2, fill: 'red' });
+    layer.add(rect);
+    stage.add(layer);
+    var drawnX = rect.x();
+    var draws = 0;
+    layer.on('draw', () => {
+      draws++;
+      drawnX = rect.x();
+    });
+    var anim = new Konva.Animation(() => {
+      rect.x(rect.x() + 2);
+    }, layer);
+    anim.start();
+    try {
+      // the wait ends in the frame of the animation, after it ran
+      await nextFrame();
+      assert.equal(drawnX, rect.x(), 'frame 1 shows its state');
+      // a change made outside the animation, between frames
+      layer.batchDraw();
+      await nextFrame();
+      assert.equal(drawnX, rect.x(), 'frame 2 shows its state');
+      assert.equal(draws, 2, 'each frame draws once');
+    } finally {
+      anim.stop();
+    }
+  });
+
+  it('an animation function that throws does not stop the other animations or the drawing of other layers', async function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    var other = new Konva.Layer();
+    var rect = new Konva.Rect({ width: 2, height: 2, fill: 'red' });
+    other.add(rect);
+    stage.add(layer, other);
+    var ticks = 0;
+    var failing = new Konva.Animation(() => {
+      throw new Error('animation failed');
+    }, layer);
+    var counting = new Konva.Animation(() => ticks++, layer);
+    var otherDraws = 0;
+    other.on('draw', () => otherDraws++);
+    var uncaught = collectUncaughtErrors();
+    try {
+      failing.start();
+      counting.start();
+      // its draw is queued after the animations
+      rect.x(1);
+      await nextFrame();
+      assert.equal(ticks, 1, 'the other animation runs');
+      assert.equal(otherDraws, 1, 'the other layer draws');
+      assert.deepEqual(
+        uncaught.errors.map((error: any) => error.message),
+        ['animation failed'],
+        'the error is reported'
+      );
+    } finally {
+      failing.stop();
+      counting.stop();
+      uncaught.stop();
+    }
   });
 });

@@ -2,7 +2,6 @@ import type { Canvas } from './Canvas.ts';
 import { HitCanvas, SceneCanvas } from './Canvas.ts';
 import type { Container } from './Container.ts';
 import type { Context } from './Context.ts';
-import { isCSSFiltersSupported } from './Context.ts';
 import { DD } from './DragAndDrop.ts';
 import * as PointerEvents from './PointerEvents.ts';
 import { Factory } from './Factory.ts';
@@ -206,6 +205,78 @@ const ABSOLUTE_OPACITY = 'absoluteOpacity',
 
 let idCounter = 1;
 
+const WHITESPACE = /\s/;
+const NO_LISTENERS = Object.freeze([]);
+
+type SelectorMatch = (node: Node) => boolean;
+
+const matchNothing: SelectorMatch = () => false;
+
+// Turn a selector like "#id, .name, Rect" into a test for one node.
+// find(), findAncestors() and delegated events test many nodes against the
+// same selector, so they parse it once with this.
+export function _parseSelector(selector: string | Function): SelectorMatch {
+  if (typeof selector === 'function') {
+    return selector as SelectorMatch;
+  }
+  if (!selector) {
+    return matchNothing;
+  }
+  const ids: string[] = [],
+    names: string[] = [],
+    types: string[] = [];
+  for (const sel of selector.replace(/ /g, '').split(',')) {
+    if (!Util.isValidSelector(sel)) {
+      Util.warn(
+        'Selector "' +
+          sel +
+          '" is invalid. Allowed selectors examples are "#foo", ".bar" or "Group".'
+      );
+      Util.warn(
+        'If you have a custom shape with such className, please change it to start with upper letter like "Triangle".'
+      );
+      Util.warn('Konva is awesome, right?');
+    }
+    if (sel.charAt(0) === '#') {
+      ids.push(sel.slice(1));
+    } else if (sel.charAt(0) === '.') {
+      names.push(sel.slice(1));
+    } else {
+      types.push(sel);
+    }
+  }
+  // runs for every visited node: the length guards and the plain loop
+  // (instead of names.some()) measured ~40% faster on find('#id') and find('Rect')
+  return (node) => {
+    if (ids.length && ids.indexOf(node.id()) !== -1) {
+      return true;
+    }
+    if (
+      types.length &&
+      (types.indexOf(node.className) !== -1 ||
+        types.indexOf(node.nodeType) !== -1)
+    ) {
+      return true;
+    }
+    for (let i = 0; i < names.length; i++) {
+      if (node.hasName(names[i])) {
+        return true;
+      }
+    }
+    return false;
+  };
+}
+
+// Bulk and single updates both honor named setters on the node.
+function setNodeAttr(node: Node, key: string, value: any) {
+  const setter = node[SET + Util._capitalize(key)];
+  if (Util._isFunction(setter)) {
+    Reflect.apply(setter, node, [value]);
+  } else {
+    node._setAttr(key, value);
+  }
+}
+
 // create all the events here
 type NodeEventMap = GlobalEventHandlersEventMap & {
   [index: string]: any;
@@ -269,12 +340,14 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   attrs: any = {};
   index = 0;
   parent: Container | null = null;
+  // A listener can take a node out of a bulk removal before its turn.
+  _pendingClear?: symbol;
   // derived values (transforms, visibility, opacity...), see _getCache()
   _cache: Record<string, any> = {};
   // canvases of cache(), see _getCanvasCache()
   _canvasCache: {
     scene: SceneCanvas;
-    filter: SceneCanvas;
+    filter?: SceneCanvas;
     hit: HitCanvas | null;
     hitConfig: { pixelRatio: number; width: number; height: number };
     x: number;
@@ -284,9 +357,12 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   // Enabled lazily by Transformer so arbitrary custom shape attrs can invalidate
   // its per-node bounds. Never-selected nodes do not maintain a revision counter.
   _attrsVersion?: number;
+  // True for a node whose bounds can change with no change event on it, and
+  // which then calls _notifySubtreeChange: a container when its descendants
+  // change, an Image when its element loads. Transformer observes only these
+  // nodes, so a selection of plain shapes keeps the ancestor walk off.
+  _notifiesBoundsChange!: boolean;
   // Told about every change below this node (see _notifySubtreeChange).
-  // Transformer observes attached containers here: their bounds come from
-  // descendants, which fire no change events on the container.
   _subtreeObservers?: Set<SubtreeObserver>;
   // Number of registered observers. The ancestor walk is skipped while it is 0.
   static _subtreeObserverCount = 0;
@@ -337,11 +413,9 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   _releaseCanvasCache() {
     const cache = this._canvasCache;
     if (cache) {
-      Util.releaseCanvas(
-        cache.scene._canvas,
-        cache.filter._canvas,
-        ...(cache.hit ? [cache.hit._canvas] : [])
-      );
+      for (const canvas of [cache.scene, cache.filter, cache.hit]) {
+        if (canvas) Util.releaseCanvas(canvas._canvas);
+      }
       this._canvasCache = null;
     }
   }
@@ -530,12 +604,6 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
         width: width,
         height: height,
       }),
-      cachedFilterCanvas = new SceneCanvas({
-        pixelRatio: pixelRatio,
-        width: 0,
-        height: 0,
-        willReadFrequently: true,
-      }),
       sceneContext = cachedSceneCanvas.getContext();
 
     cachedSceneCanvas.isCache = true;
@@ -544,8 +612,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     this._filterUpToDate = false;
 
     if (conf.imageSmoothingEnabled === false) {
-      cachedSceneCanvas.getContext()._context.imageSmoothingEnabled = false;
-      cachedFilterCanvas.getContext()._context.imageSmoothingEnabled = false;
+      sceneContext.imageSmoothingEnabled = false;
     }
 
     sceneContext.save();
@@ -583,7 +650,6 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
 
     this._canvasCache = {
       scene: cachedSceneCanvas,
-      filter: cachedFilterCanvas,
       // the hit canvas is built on demand (see _getCachedHitCanvas)
       hit: null,
       hitConfig: {
@@ -701,71 +767,56 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   _transformedRect(rect: IRect, top?: Node | null) {
     return this.getAbsoluteTransform(top)._getTransformedRect(rect);
   }
-  _drawCachedSceneCanvas(context: Context) {
-    context.save();
-    context._applyOpacity(this);
-    context._applyGlobalCompositeOperation(this);
-
-    const canvasCache = this._getCanvasCache()!;
-    context.translate(canvasCache.x, canvasCache.y);
-
-    const cacheCanvas = this._getCachedSceneCanvas();
-    const ratio = cacheCanvas.pixelRatio;
-
-    context.drawImage(
-      cacheCanvas._canvas,
-      0,
-      0,
-      cacheCanvas.width / ratio,
-      cacheCanvas.height / ratio
-    );
-    context.restore();
-  }
-  _drawCachedHitCanvas(context: Context, hitCanvas: HitCanvas) {
+  _drawCachedCanvas(context: Context, top?: Node, hitCanvas?: HitCanvas) {
+    const m = this.getAbsoluteTransform(top).getMatrix();
     const canvasCache = this._getCanvasCache()!;
     context.save();
-    context.translate(canvasCache.x, canvasCache.y);
-    context.drawImage(
-      hitCanvas._canvas,
-      0,
-      0,
-      hitCanvas.width / hitCanvas.pixelRatio,
-      hitCanvas.height / hitCanvas.pixelRatio
-    );
-    context.restore();
+    try {
+      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+      if (!hitCanvas) {
+        context._applyOpacity(this);
+        context._applyGlobalCompositeOperation(this);
+      }
+      context.translate(canvasCache.x, canvasCache.y);
+      const canvas = hitCanvas ?? this._getCachedSceneCanvas();
+      context.drawImage(
+        canvas._canvas,
+        0,
+        0,
+        canvas.width / canvas.pixelRatio,
+        canvas.height / canvas.pixelRatio
+      );
+    } finally {
+      context.restore();
+    }
   }
-  _getCachedSceneCanvas() {
-    let filters = this.filters(),
-      cachedCanvas = this._getCanvasCache()!,
-      sceneCanvas = cachedCanvas.scene as Canvas,
-      filterCanvas = cachedCanvas.filter as Canvas,
-      filterContext = filterCanvas.getContext(),
-      len,
-      imageData,
-      n,
-      filter;
-
-    if (!filters || filters.length === 0) {
+  _getCachedSceneCanvas(): Canvas {
+    const filters = this.filters();
+    const cachedCanvas = this._getCanvasCache()!;
+    const sceneCanvas = cachedCanvas.scene;
+    if (!filters?.length) {
       return sceneCanvas;
     }
 
-    if (this._filterUpToDate) {
-      return filterCanvas;
-    }
-
-    let useNativeOnly = true;
-    for (let i = 0; i < filters.length; i++) {
-      if (typeof filters[i] !== 'string' || !isCSSFiltersSupported()) {
-        useNativeOnly = false;
-        break;
-      }
+    if (this._filterUpToDate && cachedCanvas.filter) {
+      return cachedCanvas.filter;
     }
 
     const ratio = sceneCanvas.pixelRatio;
-    filterCanvas.setSizeIfChanged(
-      sceneCanvas._logicalWidth,
-      sceneCanvas._logicalHeight
-    );
+    const filterCanvas = (cachedCanvas.filter ??= new SceneCanvas({
+      width: sceneCanvas._logicalWidth,
+      height: sceneCanvas._logicalHeight,
+      pixelRatio: ratio,
+      willReadFrequently: true,
+    }));
+    const filterContext = filterCanvas.getContext();
+    filterContext.imageSmoothingEnabled =
+      sceneCanvas.getContext().imageSmoothingEnabled;
+    // node-canvas has no ctx.filter, so CSS filter strings take the fallback
+    const useNativeOnly =
+      'filter' in filterContext._context &&
+      filters.every((filter) => typeof filter === 'string');
+
     if (useNativeOnly) {
       // Canvas filters use backing-pixel coordinates, independent of the CTM.
       // Scale length tokens, leaving colors, percentages and URL references alone.
@@ -792,7 +843,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
 
     try {
-      len = filters.length;
+      const len = filters.length;
       filterContext.clear();
 
       // copy cached canvas onto filter context
@@ -803,7 +854,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
         sceneCanvas.getWidth() / ratio,
         sceneCanvas.getHeight() / ratio
       );
-      imageData = filterContext.getImageData(
+      const imageData = filterContext.getImageData(
         0,
         0,
         filterCanvas.getWidth(),
@@ -811,8 +862,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       );
 
       // apply filters to filter context
-      for (n = 0; n < len; n++) {
-        filter = filters[n];
+      for (let n = 0; n < len; n++) {
+        let filter = filters[n];
         if (typeof filter === 'string') {
           filter = parseCSSFilters(filter);
         }
@@ -967,33 +1018,20 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   }
   off(evtStr?: string, callback?: Function) {
     this._prepareListeners();
-    let events = (evtStr || '').split(SPACE),
-      len = events.length,
-      n,
-      t,
-      event,
-      parts,
-      baseEvent,
-      name;
-
     if (!evtStr) {
-      // remove all events
-      for (t in this.eventListeners) {
+      for (const t in this.eventListeners) {
         this._off(t);
       }
+      return this;
     }
-    for (n = 0; n < len; n++) {
-      event = events[n];
-      parts = event.split('.');
-      baseEvent = parts[0];
-      name = parts[1];
-
+    for (const event of evtStr.split(SPACE)) {
+      const [baseEvent, name] = event.split('.');
       if (baseEvent) {
         if (this.eventListeners[baseEvent]) {
           this._off(baseEvent, name, callback);
         }
       } else {
-        for (t in this.eventListeners) {
+        for (const t in this.eventListeners) {
           this._off(t, name, callback);
         }
       }
@@ -1024,9 +1062,11 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   // like node.on
   _delegate(event: string, selector: string, handler: (e: Event) => void) {
     const stopNode = this;
+    // parse once here, not on every event
+    const match = _parseSelector(selector);
     this.on(event, function (evt) {
       const original = evt;
-      const targets = evt.target.findAncestors(selector, true, stopNode);
+      const targets = evt.target.findAncestors(match, true, stopNode);
       for (let i = 0; i < targets.length; i++) {
         evt = Util.cloneObject(evt);
         evt.currentTarget = targets[i] as any;
@@ -1041,6 +1081,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   }
   /**
    * remove a node from parent, but don't destroy. You can reuse the node later.
+   * A drag of the node or of its descendants ends first, with `dragend`. That `dragend` has no `evt`.
    * @method
    * @name Konva.Node#remove
    * @returns {Konva.Node}
@@ -1048,46 +1089,47 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * node.remove();
    */
   remove() {
-    if (this.isDragging()) {
-      this.stopDrag();
-    }
-    // we can have drag element but that is not dragged yet
-    // so just clear it
-    DD._dragElements.delete(this._id);
-    // also remove any dragging descendants, otherwise they'll
-    // have a broken parent chain and crash on getStage()
-    DD._dragElements.forEach((elem, key) => {
-      if (this.isAncestorOf(elem.node)) {
-        DD._dragElements.delete(key);
-      }
-    });
+    this._endDrags();
     this._remove();
     return this;
   }
+  _endDrags() {
+    DD._endDragsOf((node) => node === this || this.isAncestorOf(node));
+  }
+  // Separate detachment from notification so a bulk removal can detach
+  // all siblings before any of their listeners run.
+  _detach() {
+    this.parent = null;
+    this.index = 0;
+    this._clearCaches();
+  }
   _clearCaches() {
+    this._clearCache(ABSOLUTE_TRANSFORM);
+    const cache = this._cache;
+    cache[ABSOLUTE_OPACITY] = undefined;
+    cache[STAGE] = undefined;
+    cache[VISIBLE] = undefined;
+    cache[LISTENING] = undefined;
+  }
+  _parentChanged() {
+    if (this._pendingClear) this._pendingClear = undefined;
     this._clearSelfAndDescendantCache(ABSOLUTE_TRANSFORM);
-    this._clearSelfAndDescendantCache(ABSOLUTE_OPACITY);
-    this._clearSelfAndDescendantCache(STAGE);
-    this._clearSelfAndDescendantCache(VISIBLE);
-    this._clearSelfAndDescendantCache(LISTENING);
   }
   _remove() {
     const parent = this.getParent();
-
-    if (parent && parent.children) {
-      parent.children.splice(this.index, 1);
-      parent._setChildrenIndices();
-      this.parent = null;
-    }
-
-    // every cached attr that is calculated via node tree
-    // traversal must be cleared when removing a node
-    this._clearCaches();
+    parent?.children.splice(this.index, 1);
+    // A batch has already detached its children by the time remove() runs.
+    if (parent || !this._pendingClear) this._detach();
+    parent?._setChildrenIndices();
+    this._parentChanged();
   }
+  static _releaseTweenData?: (nodeId: number) => void;
+
   /**
    * remove and destroy a node. Kill it and delete forever! You should not reuse node after destroy().
    * If the node is a container (Group, Stage or Layer) it will destroy all children too.
-   * The node fires a `destroy` event first, so anything holding a reference to it can let go.
+   * A drag of the node or of its descendants ends first, with `dragend`. That `dragend` has no `evt`.
+   * Then the node fires a `destroy` event, so anything holding a reference to it can let go.
    * When an ancestor is being destroyed the node is already detached from its parent at that point.
    * @method
    * @name Konva.Node#destroy
@@ -1096,10 +1138,13 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * node.destroy();
    */
   destroy() {
+    // dragend comes before destroy, while the node is whole (see Container.destroy)
+    this._endDrags();
     this._fire('destroy', { target: this });
     PointerEvents.releaseCapturesOf(this);
     this.remove();
     this.clearCache();
+    Node._releaseTweenData?.(this._id);
     return this;
   }
   /**
@@ -1164,23 +1209,10 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * });
    */
   setAttrs(config?: Config) {
+    if (!config) return this;
     this._batchTransformChanges(() => {
-      let key, method;
-      if (!config) {
-        return this;
-      }
-      for (key in config) {
-        if (key === CHILDREN) {
-          continue;
-        }
-        method = SET + Util._capitalize(key);
-        // use setter if available
-        if (Util._isFunction(this[method])) {
-          this[method](config[key]);
-        } else {
-          // otherwise set directly
-          this._setAttr(key, config[key]);
-        }
+      for (const key in config) {
+        if (key !== CHILDREN) setNodeAttr(this, key, config[key]);
       }
     });
 
@@ -1283,39 +1315,19 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * @returns {Integer}
    */
   getAbsoluteZIndex() {
-    let depth = this.getDepth(),
-      that = this,
-      index = 0,
-      nodes,
-      len,
-      n,
-      child;
-
-    function addChildren(children) {
-      nodes = [];
-      len = children.length;
-      for (n = 0; n < len; n++) {
-        child = children[n];
-        index++;
-
-        if (child.nodeType !== SHAPE) {
-          nodes = nodes.concat(child.children);
-        }
-
-        if (child._id === that._id) {
-          n = len;
-        }
-      }
-
-      if (nodes.length > 0 && nodes[0].getDepth() <= depth) {
-        addChildren(nodes);
-      }
-    }
     const stage = this.getStage();
-    if (that.nodeType !== UPPER_STAGE && stage) {
-      addChildren(stage.children);
-    }
+    if (!stage || this.nodeType === UPPER_STAGE) return 0;
 
+    // Absolute indices count siblings across the whole stage, one depth at a time.
+    const parents: Container[] = [stage];
+    let index = 0;
+    for (const parent of parents) {
+      for (const child of parent.children) {
+        index++;
+        if (child === this) return index;
+        if (child.hasChildren()) parents.push(child as Container);
+      }
+    }
     return index;
   }
   /**
@@ -1420,15 +1432,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    * node.getAbsolutePosition(stage)
    */
   getAbsolutePosition(top?: Node) {
-    const absoluteMatrix = this.getAbsoluteTransform(top).getMatrix(),
-      absoluteTransform = new Transform(),
-      offset = this.offset();
-
-    // clone the matrix array
-    absoluteTransform.m = absoluteMatrix.slice();
-    absoluteTransform.translate(offset.x, offset.y);
-
-    return absoluteTransform.getTranslation();
+    return this.getAbsoluteTransform(top).point(this.offset());
   }
   setAbsolutePosition(pos: Vector2d) {
     const { x, y, ...origTrans } = this._clearTransform();
@@ -1758,8 +1762,9 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     stopNode?: Node
   ) {
     const res: Array<Node> = [];
+    const match = _parseSelector(selector);
 
-    if (includeSelf && this._isMatch(selector)) {
+    if (includeSelf && match(this)) {
       res.push(this);
     }
     let ancestor = this.parent;
@@ -1767,7 +1772,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       if (ancestor === stopNode) {
         return res;
       }
-      if (ancestor._isMatch(selector)) {
+      if (match(ancestor)) {
         res.push(ancestor);
       }
       ancestor = ancestor.parent;
@@ -1796,47 +1801,10 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   ) {
     return this.findAncestors(selector, includeSelf, stopNode)[0];
   }
-  // is current node match passed selector?
+  // does this node match the selector? Konva itself uses _parseSelector to
+  // parse once per call; this stays for code outside Konva that calls it
   _isMatch(selector: string | Function) {
-    if (!selector) {
-      return false;
-    }
-    if (typeof selector === 'function') {
-      return selector(this);
-    }
-    let selectorArr = selector.replace(/ /g, '').split(','),
-      len = selectorArr.length,
-      n,
-      sel;
-
-    for (n = 0; n < len; n++) {
-      sel = selectorArr[n];
-      if (!Util.isValidSelector(sel)) {
-        Util.warn(
-          'Selector "' +
-            sel +
-            '" is invalid. Allowed selectors examples are "#foo", ".bar" or "Group".'
-        );
-        Util.warn(
-          'If you have a custom shape with such className, please change it to start with upper letter like "Triangle".'
-        );
-        Util.warn('Konva is awesome, right?');
-      }
-      // id selector
-      if (sel.charAt(0) === '#') {
-        if (this.id() === sel.slice(1)) {
-          return true;
-        }
-      } else if (sel.charAt(0) === '.') {
-        // name selector
-        if (this.hasName(sel.slice(1))) {
-          return true;
-        }
-      } else if (this.className === sel || this.nodeType === sel) {
-        return true;
-      }
-    }
-    return false;
+    return _parseSelector(selector)(this);
   }
   /**
    * get layer ancestor
@@ -2303,30 +2271,39 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
   ) {
     return new Promise<Blob>((resolve, reject) => {
+      const done = (blob: Blob | null) => {
+        // the canvas reports a failed encode by passing null
+        if (!blob) {
+          reject(
+            new Error('Konva: toBlob() failed, the canvas was not encoded')
+          );
+          return;
+        }
+        resolve(blob);
+        config?.callback?.(blob);
+      };
       try {
-        this.toCanvas(config).toBlob(
-          (blob) => {
-            // the canvas reports a failed encode by passing null
-            if (!blob) {
-              reject(
-                new Error('Konva: toBlob() failed, the canvas was not encoded')
-              );
-              return;
-            }
-            resolve(blob);
-            config?.callback?.(blob);
-          },
-          config?.mimeType,
-          config?.quality
-        );
+        const canvas = this.toCanvas(config) as HTMLCanvasElement &
+          Partial<OffscreenCanvas>;
+        // an OffscreenCanvas, as in a Web Worker, has no toBlob()
+        if (canvas.convertToBlob) {
+          canvas
+            .convertToBlob({ type: config?.mimeType, quality: config?.quality })
+            .then(done, reject);
+        } else {
+          canvas.toBlob(done, config?.mimeType, config?.quality);
+        }
       } catch (err) {
         reject(err);
       }
     });
   }
+  // one update batch, so a stage resizes its canvases once
   setSize(size) {
-    this.width(size.width);
-    this.height(size.height);
+    Node._updateBatch(() => {
+      this.width(size.width);
+      this.height(size.height);
+    });
     return this;
   }
   getSize() {
@@ -2364,32 +2341,21 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
   }
   _off(type, name?, callback?) {
-    let evtListeners = this.eventListeners[type],
-      i,
-      evtName,
-      handler;
-
-    for (i = 0; i < evtListeners.length; i++) {
-      evtName = evtListeners[i].name;
-      handler = evtListeners[i].handler;
-
-      // the following two conditions must be true in order to remove a handler:
-      // 1) the current event name cannot be konva unless the event name is konva
-      //    this enables developers to force remove a konva specific listener for whatever reason
-      // 2) an event name is not specified, or if one is specified, it matches the current event name
+    const listeners = this.eventListeners[type];
+    let kept = 0;
+    for (const listener of listeners) {
+      // Unqualified off() leaves Konva's internal handlers in place.
       if (
-        (evtName !== 'konva' || name === 'konva') &&
-        (!name || evtName === name) &&
-        (!callback || callback === handler)
+        (listener.name === 'konva' && name !== 'konva') ||
+        (name && listener.name !== name) ||
+        (callback && listener.handler !== callback)
       ) {
-        evtListeners.splice(i, 1);
-        if (evtListeners.length === 0) {
-          delete this.eventListeners[type];
-          break;
-        }
-        i--;
+        listeners[kept++] = listener;
       }
     }
+    if (kept === listeners.length) return;
+    listeners.length = kept;
+    if (!kept) delete this.eventListeners[type];
   }
   _fireChangeEvent(attr, oldVal, newVal) {
     this._fire(attr + CHANGE, {
@@ -2436,9 +2402,22 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     if (!fullName) {
       return false;
     }
-    // if name is '' the "names" will be [''], so I added extra check above
-    const names = (fullName || '').split(/\s/g);
-    return names.indexOf(name) !== -1;
+    // find('.name') calls this for every node, so look for a whole
+    // whitespace-separated word instead of splitting fullName into an array
+    let i = fullName.indexOf(name);
+    while (i !== -1) {
+      const end = i + name.length;
+      if (
+        (i === 0 || WHITESPACE.test(fullName[i - 1])) &&
+        (end === fullName.length || WHITESPACE.test(fullName[end]))
+      ) {
+        // a word never contains whitespace; checked only on a hit so the
+        // common miss in find('.name') stays cheap (~25% faster than up front)
+        return !WHITESPACE.test(name);
+      }
+      i = fullName.indexOf(name, i + 1);
+    }
+    return false;
   }
   /**
    * remove name from node
@@ -2475,14 +2454,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     attr: K,
     val: K extends keyof AttrConfig ? AttrConfig[K] : any
   ) {
-    const func = this[SET + Util._capitalize(attr as string)];
-
-    if (Util._isFunction(func)) {
-      func.call(this, val);
-    } else {
-      // otherwise set directly
-      this._setAttr(attr, val);
-    }
+    setNodeAttr(this, attr as string, val);
     return this;
   }
   _addSubtreeObserver(observer: SubtreeObserver) {
@@ -2494,10 +2466,9 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       Node._subtreeObserverCount--;
     }
   }
-  // Tells the observers of this node and of its ancestors that something below
-  // them changed. A node's own changes reach its observers through its change
-  // events, so a draw request starts at the parent. A container calls this
-  // itself when its child list changes.
+  // Tells the observers of this node and of its ancestors that bounds below
+  // them may have changed with no change event. A node's attr changes reach its
+  // own observers through change events, so a draw request starts at the parent.
   _notifySubtreeChange() {
     if (!Node._subtreeObserverCount) return;
     for (let node: Node | null = this; node; node = node.parent) {
@@ -2536,36 +2507,35 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       evt.target = this;
     }
 
+    // As in the DOM, the path is fixed before any handler runs: a handler that
+    // takes the node out of the tree does not hide the event from the
+    // ancestors it had when the event fired
+    const path: Array<Node> = [];
+    for (let node: Node | null = this; node; node = node.parent) {
+      path.push(node);
+    }
+
     const nonBubbling = NON_BUBBLING_EVENTS.indexOf(eventType) !== -1;
-
-    const shouldStop =
-      nonBubbling &&
-      ((compareShape &&
-        (this === compareShape ||
-          (this.isAncestorOf && this.isAncestorOf(compareShape)))) ||
-        (this.nodeType === 'Stage' && !compareShape));
-
-    if (!shouldStop) {
-      this._fire(eventType, evt);
-
-      // simulate event bubbling
-      const stopBubble =
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
+      const next = path[i + 1];
+      // enter and leave stop at the first ancestor shared with the shape the
+      // pointer comes from or goes to, or below the stage without one
+      const shouldStop =
         nonBubbling &&
-        compareShape &&
-        compareShape.isAncestorOf &&
-        compareShape.isAncestorOf(this) &&
-        !compareShape.isAncestorOf(this.parent);
-      if (
-        ((evt && !evt.cancelBubble) || !evt) &&
-        this.parent &&
-        this.parent.isListening() &&
-        !stopBubble
-      ) {
-        if (compareShape && compareShape.parent) {
-          this._fireAndBubble.call(this.parent, eventType, evt, compareShape);
-        } else {
-          this._fireAndBubble.call(this.parent, eventType, evt);
-        }
+        (compareShape
+          ? node === compareShape || node.isAncestorOf(compareShape)
+          : node.nodeType === 'Stage');
+      if (shouldStop) {
+        return;
+      }
+      node._fire(eventType, evt);
+
+      if ((evt && evt.cancelBubble) || !next || !next.isListening()) {
+        return;
+      }
+      if (!compareShape?.parent) {
+        compareShape = undefined;
       }
     }
   }
@@ -2578,34 +2548,20 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     const proto = Object.getPrototypeOf(this);
     let allListeners = Node.protoListenerMap.get(proto);
     if (!allListeners) {
-      allListeners = {};
+      // Cache registered listeners only. Custom event names can be unbounded.
+      allListeners = Object.create(null);
+      for (let obj = proto; obj; obj = Object.getPrototypeOf(obj)) {
+        if (!Object.prototype.hasOwnProperty.call(obj, 'eventListeners'))
+          continue;
+        for (const type of Object.keys(obj.eventListeners)) {
+          allListeners[type] = (allListeners[type] || []).concat(
+            obj.eventListeners[type]
+          );
+        }
+      }
       Node.protoListenerMap.set(proto, allListeners);
     }
-    let events = allListeners[eventType];
-    if (events === undefined) {
-      //recalculate cache
-      events = [];
-      // Dedupe across the prototype chain: subclasses without their own
-      // `eventListeners` inherit the parent's, so a single handler would
-      // otherwise be pushed once per chain level (Stage→Container→Node = 3x).
-      const seen = new Set();
-      let obj = Object.getPrototypeOf(this);
-      while (obj) {
-        const hierarchyEvents = obj.eventListeners?.[eventType] ?? [];
-        for (let i = 0; i < hierarchyEvents.length; i++) {
-          const entry = hierarchyEvents[i];
-          if (!seen.has(entry)) {
-            seen.add(entry);
-            events.push(entry);
-          }
-        }
-        obj = Object.getPrototypeOf(obj);
-      }
-      // update cache
-      allListeners[eventType] = events;
-    }
-
-    return events;
+    return allListeners[eventType] ?? NO_LISTENERS;
   }
   _fire(eventType, evt) {
     evt = evt || {};
@@ -2613,31 +2569,22 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     evt.type = eventType;
 
     const topListeners = this._getProtoListeners(eventType);
-    if (topListeners) {
-      // The list is rebuilt when a prototype gains a listener, so no
-      // defensive .slice() needed (hot path: every *Change).
-      for (let i = 0; i < topListeners.length; i++) {
-        topListeners[i].handler.call(this, evt);
-      }
+    for (let i = 0; i < topListeners.length; i++) {
+      topListeners[i].handler.call(this, evt);
     }
 
-    // snapshot prevents skipping listeners when a handler mutates the array
-    // (e.g. off + on for the same event), but we also need to fire listeners
-    // added during dispatch (e.g. draggable(true) inside mousedown)
-    const selfListeners = this.eventListeners[eventType];
-    if (selfListeners) {
-      const list = selfListeners.slice();
-      const origLen = list.length;
-      for (let i = 0; i < list.length; i++) {
-        list[i].handler.call(this, evt);
-      }
-      // fire any listeners appended during dispatch
-      const liveListeners = this.eventListeners[eventType];
-      if (liveListeners) {
-        for (let i = origLen; i < liveListeners.length; i++) {
-          liveListeners[i].handler.call(this, evt);
-        }
-      }
+    const listeners = this.eventListeners[eventType];
+    if (!listeners) return;
+    // A snapshot protects the remaining original handlers when one calls off().
+    const length = listeners.length;
+    const original = length > 1 ? listeners.slice() : listeners;
+    for (let i = 0; i < length; i++) {
+      original[i].handler.call(this, evt);
+    }
+    // Enabling dragging during mousedown appends a handler for this gesture.
+    const live = this.eventListeners[eventType];
+    for (let i = length; live && i < live.length; i++) {
+      live[i].handler.call(this, evt);
     }
   }
   /**
@@ -2763,7 +2710,6 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     if (!elem) {
       return;
     }
-    elem.dragStatus = 'stopped';
     DD._endDragBefore(evt, undefined, elem);
     DD._endDragAfter(evt, elem);
   }
@@ -3009,6 +2955,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
 
 Node.prototype.nodeType = 'Node';
 Node.prototype._attrsAffectingSize = [];
+Node.prototype._notifiesBoundsChange = false;
 
 // attache events listeners once into prototype
 // that way we don't spend too much time on making an new instance

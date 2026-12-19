@@ -8,7 +8,7 @@ import {
   isNode,
   isBrowser,
   createCanvasAndContext,
-  nextFrames,
+  nextFrame,
 } from './test-utils.ts';
 
 describe('Image', function () {
@@ -432,19 +432,44 @@ describe('Image', function () {
     Konva.autoDrawEnabled = true;
     let draws = 0;
     try {
-      await nextFrames();
+      await nextFrame();
       layer.on('draw', () => {
         draws++;
       });
       img.width = 320;
       img.height = 180;
       img.dispatchEvent(new Event('load'));
-      await nextFrames();
+      await nextFrame();
       assert.equal(draws, 1);
       assert.deepEqual(image.size(), { width: 320, height: 180 });
     } finally {
       Konva.autoDrawEnabled = previous;
     }
+  });
+
+  it('updates an attached Transformer when the image loads', function () {
+    class Img extends EventTarget {
+      width = 0;
+      height = 0;
+    }
+    const img = new Img();
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const image = new Konva.Image({ image: img as any, sceneFunc() {} });
+    const tr = new Konva.Transformer({ nodes: [image] });
+    layer.add(image, tr);
+
+    img.width = 320;
+    img.height = 180;
+    img.dispatchEvent(new Event('load'));
+
+    assert.deepEqual(tr.size(), { width: 320, height: 180 });
+    layer.draw();
+    assert.deepEqual(tr.findOne('.bottom-right')!.position(), {
+      x: 320,
+      y: 180,
+    });
   });
 
   it('does not listen on an element that is already loaded', function () {
@@ -541,7 +566,7 @@ describe('Video image', function () {
     Konva.autoDrawEnabled = true;
     let draws = 0;
     try {
-      await nextFrames();
+      await nextFrame();
       layer.on('draw', () => {
         draws++;
       });
@@ -549,16 +574,16 @@ describe('Video image', function () {
       video.videoHeight = 180;
       video.readyState = 2;
       video.dispatchEvent(new Event('loadeddata'));
-      await nextFrames();
+      await nextFrame();
       assert.equal(draws, 1);
       assert.deepEqual(image.size(), { width: 320, height: 180 });
       image.width(50);
       assert.equal(image.width(), 50);
       image.image(undefined);
-      await nextFrames();
+      await nextFrame();
       const before = draws;
       video.dispatchEvent(new Event('loadeddata'));
-      await nextFrames();
+      await nextFrame();
       assert.equal(draws, before);
     } finally {
       Konva.autoDrawEnabled = previous;

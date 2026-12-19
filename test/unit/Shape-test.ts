@@ -16,6 +16,7 @@ import {
   Konva,
   compareCanvases,
   countCalls,
+  pixelAt,
 } from './test-utils.ts';
 
 import { getOffsetY } from './Text-test.ts';
@@ -362,7 +363,7 @@ describe('Shape', function () {
     // skia-canvas never smooths pattern fills (regardless of
     // imageSmoothingEnabled), so the smoothing sanity check below
     // can't pass on that backend.
-    if (Konva._renderBackend === 'skia-canvas') {
+    if (Konva.getCanvasBackend() === 'skia-canvas') {
       return;
     }
 
@@ -1655,7 +1656,8 @@ describe('Shape', function () {
     context.rect(100, 50, 100, 50);
     context.closePath();
     context.fillStyle = 'green';
-    context.shadowColor = 'grey';
+    // skia-canvas 4 does not know the 'grey' spelling
+    context.shadowColor = 'gray';
     context.shadowBlur = 10 * Konva.pixelRatio;
     context.shadowOffsetX = 20 * Konva.pixelRatio;
     context.shadowOffsetY = 20 * Konva.pixelRatio;
@@ -2875,5 +2877,261 @@ describe('Non-scaling stroke bounds', function () {
     } finally {
       group.destroy();
     }
+  });
+});
+
+describe('Elliptical radial gradient fill', function () {
+  const RED = [255, 0, 0, 255];
+  const BLUE = [0, 0, 255, 255];
+  // a hard edge at half the end radius: red inside, blue outside
+  const STOPS = [0, 'red', 0.5, 'red', 0.5, 'blue', 1, 'blue'];
+
+  // 200x100 box, gradient centred at (100, 50) with radius 100: red to 50
+  function radialRect(attrs = {}) {
+    return new Konva.Rect({
+      width: 200,
+      height: 100,
+      fillRadialGradientStartPoint: { x: 100, y: 50 },
+      fillRadialGradientEndPoint: { x: 100, y: 50 },
+      fillRadialGradientEndRadius: 100,
+      fillRadialGradientColorStops: STOPS,
+      ...attrs,
+    });
+  }
+
+  // renders the node once, then reads its pixels
+  function sampler(node: Konva.Node) {
+    const context = node.toCanvas({ pixelRatio: 1 }).getContext('2d')!;
+    return (x: number, y: number) =>
+      Array.from(context.getImageData(x, y, 1, 1).data);
+  }
+
+  it('fills a Rect with an ellipse scaled about the end point', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    const rect = radialRect({ fillRadialGradientScaleY: 0.5 });
+    layer.add(rect);
+    stage.add(layer);
+
+    // red ellipse: rx 50, ry 25 around (100, 50)
+    const pixel = sampler(rect);
+    assert.deepEqual(pixel(100, 50), RED);
+    assert.deepEqual(pixel(140, 50), RED);
+    assert.deepEqual(pixel(60, 50), RED);
+    assert.deepEqual(pixel(100, 70), RED);
+    assert.deepEqual(pixel(100, 85), BLUE);
+    assert.deepEqual(pixel(100, 15), BLUE);
+    assert.deepEqual(pixel(160, 50), BLUE);
+    // the path is not scaled: the whole box is still painted
+    assert.deepEqual(pixel(2, 98), BLUE);
+    assert.deepEqual(pixel(198, 2), BLUE);
+  });
+
+  it('is ignored when the radial gradient is not the active fill', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    // the linear gradient is painted: red above y 25, blue below. Scaled by
+    // 0.5 about (100, 50), its edge would move down to y 37.5
+    const rect = radialRect({
+      fillLinearGradientStartPoint: { x: 0, y: 0 },
+      fillLinearGradientEndPoint: { x: 0, y: 100 },
+      fillLinearGradientColorStops: [
+        0,
+        'red',
+        0.25,
+        'red',
+        0.25,
+        'blue',
+        1,
+        'blue',
+      ],
+      fillRadialGradientScaleY: 0.5,
+    });
+    layer.add(rect);
+    stage.add(layer);
+
+    assert.deepEqual(pixelAt(rect, 100, 20), RED);
+    assert.deepEqual(pixelAt(rect, 100, 30), BLUE);
+
+    rect.fillPriority('radial-gradient');
+    layer.draw();
+    assert.deepEqual(pixelAt(rect, 100, 85), BLUE);
+  });
+
+  it('keeps the ellipse with a shadow, and the shadow keeps the shape', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    // with a stroke, the shape is drawn through the buffer canvas unless
+    // perfectDrawEnabled is off
+    for (const attrs of [
+      { stroke: 'black', strokeWidth: 2 },
+      { stroke: 'black', strokeWidth: 2, perfectDrawEnabled: false },
+      {},
+    ]) {
+      layer.destroyChildren();
+      layer.add(
+        radialRect({
+          x: 10,
+          y: 10,
+          fillRadialGradientScaleY: 0.5,
+          shadowColor: 'lime',
+          shadowOffset: { x: 250, y: 0 },
+          ...attrs,
+        })
+      );
+      const pixel = sampler(layer);
+      assert.deepEqual(pixel(10 + 140, 10 + 50), RED);
+      assert.deepEqual(pixel(10 + 100, 10 + 85), BLUE);
+      // the shadow is the whole box, offset by 250
+      assert.deepEqual(pixel(10 + 250 + 198, 10 + 95), [0, 255, 0, 255]);
+      assert.deepEqual(pixel(10 + 250 + 100, 10 + 50), [0, 255, 0, 255]);
+    }
+  });
+
+  it('is ignored by Text, which fills glyphs and not a path', function () {
+    const stage = addStage();
+    const plain = new Konva.Layer();
+    const scaled = new Konva.Layer();
+    const attrs = {
+      text: 'HELLO',
+      fontSize: 60,
+      textDecoration: 'underline',
+      fillRadialGradientStartPoint: { x: 80, y: 30 },
+      fillRadialGradientEndPoint: { x: 80, y: 30 },
+      fillRadialGradientEndRadius: 80,
+      fillRadialGradientColorStops: STOPS,
+    };
+    plain.add(new Konva.Text(attrs));
+    scaled.add(new Konva.Text({ ...attrs, fillRadialGradientScaleY: 0.5 }));
+    plain.add(new Konva.TextPath({ ...attrs, y: 100, data: 'M0,0 L300,0' }));
+    scaled.add(
+      new Konva.TextPath({
+        ...attrs,
+        y: 100,
+        data: 'M0,0 L300,0',
+        fillRadialGradientScaleY: 0.5,
+      })
+    );
+    stage.add(plain, scaled);
+
+    assert.equal(scaled.getContext().getTrace(), plain.getContext().getTrace());
+    compareLayers(plain, scaled, 0);
+  });
+
+  it('scales the start point about the end point too', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    // red where t < 0.1, near the start point
+    const attrs = {
+      fillRadialGradientStartPoint: { x: 60, y: 50 },
+      fillRadialGradientColorStops: [
+        0,
+        'red',
+        0.1,
+        'red',
+        0.1,
+        'blue',
+        1,
+        'blue',
+      ],
+    };
+    const plain = radialRect(attrs);
+    const scaled = radialRect({ ...attrs, fillRadialGradientScaleX: 0.5 });
+    layer.add(plain);
+    stage.add(layer);
+    // circle: start at x 60, red from 54 to 74 on the axis
+    const plainPixel = sampler(plain);
+    assert.deepEqual(plainPixel(62, 50), RED);
+    assert.deepEqual(plainPixel(82, 50), BLUE);
+
+    layer.add(scaled);
+    // scaled: start at x 80, red from 77 to 87
+    const scaledPixel = sampler(scaled);
+    assert.deepEqual(scaledPixel(62, 50), BLUE);
+    assert.deepEqual(scaledPixel(82, 50), RED);
+  });
+
+  it('keeps a narrow ellipse far from the edge of the shape', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    // red ellipse 20 wide and 1000 tall around (1000, 50); node-canvas on
+    // Linux painted nothing here when its centre was far from the edge
+    const rect = radialRect({
+      width: 2000,
+      fillRadialGradientStartPoint: { x: 1000, y: 50 },
+      fillRadialGradientEndPoint: { x: 1000, y: 50 },
+      fillRadialGradientEndRadius: 1000,
+      fillRadialGradientScaleX: 0.02,
+    });
+    layer.add(rect);
+    stage.add(layer);
+
+    const pixel = sampler(rect);
+    assert.deepEqual(pixel(1005, 50), RED);
+    assert.deepEqual(pixel(1015, 50), BLUE);
+    assert.deepEqual(pixel(5, 50), BLUE);
+  });
+
+  it('a scale of 0 paints the last stop and keeps the canvas usable', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    const rect = radialRect({ fillRadialGradientScaleX: 0 });
+    const sibling = new Konva.Rect({
+      x: 300,
+      width: 50,
+      height: 50,
+      fill: 'lime',
+    });
+    layer.add(rect, sibling);
+    stage.add(layer);
+
+    // read the layer's own canvas, which a singular transform could break
+    const ratio = layer.getCanvas().getPixelRatio();
+    const own = (x: number, y: number) =>
+      Array.from(
+        layer.getContext().getImageData(x * ratio, y * ratio, 1, 1).data
+      );
+    assert.deepEqual(own(100, 50), BLUE);
+    assert.deepEqual(own(140, 50), BLUE);
+    assert.deepEqual(own(320, 20), [0, 255, 0, 255]);
+
+    rect.fillRadialGradientScale({ x: -0, y: 0 });
+    layer.draw();
+    assert.deepEqual(own(100, 50), BLUE);
+    assert.deepEqual(own(320, 20), [0, 255, 0, 255]);
+
+    // tiny but not 0: node-canvas on Linux broke the context here
+    rect.fillRadialGradientScale({ x: 1e-5, y: 1 });
+    layer.draw();
+    assert.deepEqual(own(100, 50), BLUE);
+    assert.deepEqual(own(320, 20), [0, 255, 0, 255]);
+
+    rect.fillRadialGradientScaleX(1);
+    rect.fillRadialGradientScaleY(1);
+    layer.draw();
+    assert.deepEqual(own(100, 50), RED);
+    assert.deepEqual(own(320, 20), [0, 255, 0, 255]);
+  });
+
+  it('restores the context when the fill throws', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    const rect = radialRect({ x: 40, y: 20, fillRadialGradientScaleY: 0.5 });
+    layer.add(rect);
+    stage.add(layer);
+
+    const context = layer.getContext();
+    const before = JSON.stringify(context._context.getTransform());
+    const fill = context.fill;
+    context.fill = function () {
+      throw new Error('fill failed');
+    };
+    try {
+      assert.throws(() => layer.draw(), 'fill failed');
+    } finally {
+      context.fill = fill;
+    }
+    assert.equal(JSON.stringify(context._context.getTransform()), before);
   });
 });

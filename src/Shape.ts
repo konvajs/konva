@@ -1,5 +1,5 @@
 import { Konva } from './Global.ts';
-import { Transform, Util } from './Util.ts';
+import { Transform, Util, getDummyContext } from './Util.ts';
 import { Factory } from './Factory.ts';
 import type { GetClientRectConfig, NodeConfig } from './Node.ts';
 import { Node } from './Node.ts';
@@ -62,6 +62,9 @@ export type ShapeConfig = NodeConfig & {
   fillRadialGradientStartRadius?: number;
   fillRadialGradientEndRadius?: number;
   fillRadialGradientColorStops?: Array<number | string>;
+  fillRadialGradientScale?: Vector2d;
+  fillRadialGradientScaleX?: number;
+  fillRadialGradientScaleY?: number;
   fillEnabled?: boolean;
   fillPriority?: string;
   fillRule?: CanvasFillRule;
@@ -105,23 +108,54 @@ const patternImage = 'patternImage';
 const linearGradient = 'linearGradient';
 const radialGradient = 'radialGradient';
 
-let dummyContext: CanvasRenderingContext2D;
-function getDummyContext(): CanvasRenderingContext2D {
-  if (dummyContext) {
-    return dummyContext;
-  }
-  dummyContext = Util.createCanvasElement().getContext('2d')!;
-  return dummyContext;
-}
-
 export const shapes: { [key: string]: Shape } = {};
 
-function _fillFunc(this: Node, context) {
+function fillPath(this: Node, context) {
   const fillRule = this.attrs.fillRule;
   if (fillRule) {
     context.fill(fillRule);
   } else {
     context.fill();
+  }
+}
+// Below this scale the ellipse is under a millionth of its radius across, so
+// only its last color stop shows.
+const MIN_GRADIENT_SCALE = 1e-6;
+// Fills the current path. A canvas maps the path when it is built and the
+// fill style when it is painted, so a transform set here moves only the
+// gradient: that is how fillRadialGradientScale makes an ellipse.
+function _fillFunc(this: Shape, context: Context) {
+  const scaleX = this.fillRadialGradientScaleX();
+  const scaleY = this.fillRadialGradientScaleY();
+  if (
+    (scaleX === 1 && scaleY === 1) ||
+    this._getFillType() !== 'radial-gradient'
+  ) {
+    fillPath.call(this, context);
+    return;
+  }
+  const min = Math.min(Math.abs(scaleX), Math.abs(scaleY));
+  context.save();
+  try {
+    if (min < MIN_GRADIENT_SCALE) {
+      const stops = this.fillRadialGradientColorStops()!;
+      context.setAttr('fillStyle', stops[stops.length - 1]);
+    } else {
+      // The smaller scale of the transform is made 1 and the gradient shrinks
+      // by that factor instead. It is the same ellipse, but a pixel far from
+      // it stays close to it in gradient space: node-canvas on Linux (Cairo
+      // fixed point) paints nothing, or breaks the context, past ~32k there.
+      const sx = scaleX / min;
+      const sy = scaleY / min;
+      const { x, y } = this.fillRadialGradientEndPoint();
+      context.transform(sx, 0, 0, sy, x - sx * x, y - sy * y);
+      if (min !== 1) {
+        context.setAttr('fillStyle', this.__getRadialGradient(min));
+      }
+    }
+    fillPath.call(this, context);
+  } finally {
+    context.restore();
   }
 }
 function _strokeFunc(context) {
@@ -265,6 +299,21 @@ export class Shape<
       )
     );
   }
+  // The fill the shape paints with, by fillPriority, then the first one set.
+  _getFillType(color = this.fill()) {
+    const priority = this.fillPriority();
+    if (color && priority === 'color') return 'color';
+    const pattern = this.fillPatternImage();
+    if (pattern && priority === 'pattern') return 'pattern';
+    const linear = this.fillLinearGradientColorStops();
+    if (linear && priority === 'linear-gradient') return 'linear-gradient';
+    const radial = this.fillRadialGradientColorStops();
+    if (radial && priority === 'radial-gradient') return 'radial-gradient';
+    if (color) return 'color';
+    if (pattern) return 'pattern';
+    if (linear) return 'linear-gradient';
+    if (radial) return 'radial-gradient';
+  }
   _toStyleSpace(point: Vector2d) {
     return this._styleTransform ? this._styleTransform.point(point) : point;
   }
@@ -294,21 +343,7 @@ export class Shape<
         -1 * this.fillPatternOffsetY()
       );
 
-      const m = tr.getMatrix();
-
-      const matrix =
-        typeof DOMMatrix === 'undefined'
-          ? {
-              a: m[0], // Horizontal scaling. A value of 1 results in no scaling.
-              b: m[1], // Vertical skewing.
-              c: m[2], // Horizontal skewing.
-              d: m[3],
-              e: m[4], // Horizontal translation (moving).
-              f: m[5], // Vertical translation (moving).
-            }
-          : new DOMMatrix(m);
-
-      pattern.setTransform(matrix);
+      pattern.setTransform(Util.createDOMMatrix(tr.getMatrix()));
     }
     return pattern;
   }
@@ -337,7 +372,8 @@ export class Shape<
     if (this._styleTransform) return this.__getRadialGradient();
     return this._getCache(radialGradient, this.__getRadialGradient);
   }
-  __getRadialGradient() {
+  // shrink scales the gradient about its end point (see _fillFunc)
+  __getRadialGradient(shrink = 1) {
     const colorStops = this.fillRadialGradientColorStops();
     if (colorStops) {
       const ctx = getDummyContext();
@@ -346,12 +382,12 @@ export class Shape<
       const start = this._toStyleSpace(this.fillRadialGradientStartPoint());
       const end = this._toStyleSpace(this.fillRadialGradientEndPoint());
       const grd = ctx.createRadialGradient(
-        start.x,
-        start.y,
-        this.fillRadialGradientStartRadius(),
+        end.x + (start.x - end.x) * shrink,
+        end.y + (start.y - end.y) * shrink,
+        this.fillRadialGradientStartRadius() * shrink,
         end.x,
         end.y,
-        this.fillRadialGradientEndRadius()
+        this.fillRadialGradientEndRadius() * shrink
       );
 
       // build color stops
@@ -660,8 +696,7 @@ export class Shape<
     // 2 - when we are caching current
     // 3 - when node is cached and we need to draw it into layer
 
-    const layer = this.getLayer();
-    const canvas = can || layer!.getCanvas(),
+    const canvas = can || this.getLayer()!.getCanvas(),
       context = canvas.getContext() as SceneContext,
       cachedCanvas = this._getCanvasCache(),
       drawFunc = this.getSceneFunc(),
@@ -674,12 +709,7 @@ export class Shape<
     }
     // if node is cached we just need to draw from cache
     if (cachedCanvas) {
-      context.save();
-
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      this._drawCachedSceneCanvas(context);
-      context.restore();
+      this._drawCachedCanvas(context, top);
       return this;
     }
 
@@ -768,8 +798,7 @@ export class Shape<
       return this;
     }
 
-    const layer = this.getLayer(),
-      canvas = can || layer!.hitCanvas,
+    const canvas = can || this.getLayer()!.hitCanvas,
       context = canvas && canvas.getContext(),
       drawFunc = this.hitFunc() || this.sceneFunc(),
       cachedHitCanvas = this._getCachedHitCanvas(top);
@@ -781,13 +810,7 @@ export class Shape<
     }
 
     if (cachedHitCanvas) {
-      context.save();
-
-      const m = this.getAbsoluteTransform(top).getMatrix();
-      context.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-
-      this._drawCachedHitCanvas(context, cachedHitCanvas);
-      context.restore();
+      this._drawCachedCanvas(context, top, cachedHitCanvas);
       return this;
     }
     if (!drawFunc) {
@@ -903,6 +926,9 @@ export class Shape<
   fillRadialGradientEndPoint: GetSet<Vector2d, this>;
   fillRadialGradientEndPointX: GetSet<number, this>;
   fillRadialGradientEndPointY: GetSet<number, this>;
+  fillRadialGradientScale: GetSet<Vector2d, this>;
+  fillRadialGradientScaleX: GetSet<number, this>;
+  fillRadialGradientScaleY: GetSet<number, this>;
   fillPatternOffset: GetSet<Vector2d, this>;
   fillPatternOffsetX: GetSet<number, this>;
   fillPatternOffsetY: GetSet<number, this>;
@@ -948,8 +974,7 @@ export class Shape<
 
 Shape.prototype._fillFunc = _fillFunc;
 Shape.prototype._strokeFunc = _strokeFunc;
-// the hit graph is filled and stroked the same way as the scene
-Shape.prototype._fillFuncHit = _fillFunc;
+Shape.prototype._fillFuncHit = fillPath;
 Shape.prototype._strokeFuncHit = _strokeFunc;
 
 Shape.prototype._centroid = false;
@@ -1567,6 +1592,75 @@ Factory.addGetterSetter(Shape, 'fillRadialGradientColorStops');
  * // create a radial gradient that starts with red, changes to blue
  * // halfway through, and then changes to green
  * shape.fillRadialGradientColorStops(0, 'red', 0.5, 'blue', 1, 'green');
+ */
+
+Factory.addComponentsGetterSetter(Shape, 'fillRadialGradientScale', ['x', 'y']);
+
+/**
+ * get/set fill radial gradient scale. The whole gradient, both of its circles,
+ * is scaled about the end point, so a scale that differs on the two axes makes
+ * an elliptical gradient. A scale of 0 paints the last color stop. Applies to
+ * the path a shape builds and fills with `context.fillShape()` or
+ * `context.fillStrokeShape()`: built-in shapes and custom `sceneFunc` shapes.
+ * Shapes with their own fill function ignore it, among them `Konva.Text` and
+ * `Konva.TextPath`, which fill glyphs.
+ * @name Konva.Shape#fillRadialGradientScale
+ * @method
+ * @param {Object} scale
+ * @param {Number} scale.x
+ * @param {Number} scale.y
+ * @returns {Object}
+ * @example
+ * // get fill radial gradient scale
+ * var gradientScale = shape.fillRadialGradientScale();
+ *
+ * // an ellipse half as tall as it is wide
+ * shape.fillRadialGradientScale({
+ *   x: 1,
+ *   y: 0.5
+ * });
+ */
+
+Factory.addGetterSetter(
+  Shape,
+  'fillRadialGradientScaleX',
+  1,
+  getNumberValidator()
+);
+
+/**
+ * get/set fill radial gradient scale x
+ * @name Konva.Shape#fillRadialGradientScaleX
+ * @method
+ * @param {Number} x
+ * @returns {Number}
+ * @example
+ * // get fill radial gradient scale x
+ * var gradientScaleX = shape.fillRadialGradientScaleX();
+ *
+ * // set fill radial gradient scale x
+ * shape.fillRadialGradientScaleX(2);
+ */
+
+Factory.addGetterSetter(
+  Shape,
+  'fillRadialGradientScaleY',
+  1,
+  getNumberValidator()
+);
+
+/**
+ * get/set fill radial gradient scale y
+ * @name Konva.Shape#fillRadialGradientScaleY
+ * @method
+ * @param {Number} y
+ * @returns {Number}
+ * @example
+ * // get fill radial gradient scale y
+ * var gradientScaleY = shape.fillRadialGradientScaleY();
+ *
+ * // set fill radial gradient scale y
+ * shape.fillRadialGradientScaleY(0.5);
  */
 
 Factory.addGetterSetter(Shape, 'fillPatternRepeat', 'repeat');
