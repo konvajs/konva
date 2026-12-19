@@ -2801,82 +2801,115 @@ describe('Container', function () {
     assert.equal(layer.children.length, 1);
   });
 
-  it('destroyChildren keeps a child that a destroy listener adds', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    stage.add(layer);
-    var group = new Konva.Group();
-    layer.add(group);
-    var first = new Konva.Rect();
-    group.add(first, new Konva.Rect());
-    var placeholder = new Konva.Circle();
-    first.on('destroy', () => group.add(placeholder));
+  it('a destroy listener can replace the last child', function () {
+    const group = new Konva.Group();
+    const child = new Konva.Rect();
+    const placeholder = new Konva.Circle();
+    group.add(child);
+    child.on('destroy', () => {
+      if (!group.hasChildren()) group.add(placeholder);
+    });
 
     group.destroyChildren();
 
-    assert.equal(placeholder.getParent(), group);
     assert.deepEqual(group.getChildren(), [placeholder]);
-    assert.equal(placeholder.index, 0);
-
-    // removing the added child must not take another child with it
-    var later = [new Konva.Rect(), new Konva.Rect(), new Konva.Rect()];
-    group.add(...later);
+    assert.strictEqual(placeholder.getParent(), group);
+    const next = new Konva.Rect();
+    group.add(next);
     placeholder.remove();
-    assert.deepEqual(group.getChildren(), later);
+    assert.deepEqual(group.getChildren(), [next]);
   });
 
-  it('removeChildren keeps a child that a listener moves in', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
+  it('destroy listeners see the detached tree even with cached positions', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    const group = new Konva.Group({ x: 50, opacity: 0.5 });
+    const first = new Konva.Rect();
+    const sibling = new Konva.Group({ x: 10 });
+    const rect = new Konva.Rect({ x: 1 });
     stage.add(layer);
-    var source = new Konva.Group();
-    var target = new Konva.Group();
-    layer.add(source, target);
-    var child = new Konva.Rect();
-    var moved = new Konva.Rect();
-    target.add(child);
-    source.add(moved);
-    // removing a node clears its transform cache, which fires this event
-    child.on('absoluteTransformChange', () => {
-      if (!child.getParent()) {
-        moved.moveTo(target);
-      }
+    layer.add(group);
+    group.add(first, sibling);
+    sibling.add(rect);
+    assert.strictEqual(first.getStage(), stage);
+    assert.equal(rect.getAbsolutePosition().x, 61);
+    assert.equal(rect.getAbsoluteOpacity(), 0.5);
+    let x: number | undefined;
+    first.on('destroy', () => {
+      assert.isNull(first.getStage());
+      assert.isNull(sibling.getParent());
+      assert.equal(rect.getAbsoluteOpacity(), 1);
+      x = rect.getAbsolutePosition().x;
     });
 
-    target.removeChildren();
+    group.destroyChildren();
 
-    assert.equal(child.getParent(), null);
-    assert.equal(moved.getParent(), target);
-    assert.deepEqual(target.getChildren(), [moved]);
-    assert.deepEqual(source.getChildren(), []);
+    assert.equal(x, 11);
   });
 
-  it('destroyChildren leaves a sibling that a destroy listener moves away', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    stage.add(layer);
-    var group = new Konva.Group();
-    var other = new Konva.Group();
-    layer.add(group, other);
-    var first = new Konva.Rect();
-    var second = new Konva.Rect();
-    var third = new Konva.Rect();
-    var added = new Konva.Rect();
-    group.add(first, second, third);
-    var destroyed: Array<string> = [];
+  it('removeChildren keeps moved and reused nodes once, in their new order', function () {
+    const group = new Konva.Group();
+    const source = new Konva.Group();
+    const first = new Konva.Rect();
+    const last = new Konva.Rect();
+    const moved = new Konva.Rect();
+    group.add(first, last);
+    source.add(moved);
+    last.on('absoluteTransformChange', () => {
+      if (last.getParent()) return;
+      moved.moveTo(group);
+      group.add(first);
+      first.moveToBottom();
+    });
+
+    group.removeChildren();
+
+    assert.isEmpty(source.getChildren());
+    assert.deepEqual(group.getChildren(), [first, moved]);
+    first.remove();
+    assert.deepEqual(group.getChildren(), [moved]);
+  });
+
+  it('destroyChildren respects siblings moved, removed or destroyed by a listener', function () {
+    const group = new Konva.Group();
+    const other = new Konva.Group();
+    const first = new Konva.Rect();
+    const moved = new Konva.Rect();
+    const saved = new Konva.Rect();
+    const disposed = new Konva.Rect();
+    const added = new Konva.Rect();
+    group.add(first, moved, saved, disposed);
+    const destroyed: string[] = [];
     first.on('destroy', () => {
-      second.moveTo(other);
+      moved.moveTo(other);
+      saved.remove();
+      disposed.destroy();
       group.add(added);
     });
-    [first, second, third, added].forEach((node, i) =>
-      node.on('destroy', () => destroyed.push('n' + i))
-    );
+    moved.on('destroy', () => destroyed.push('moved'));
+    saved.on('destroy', () => destroyed.push('saved'));
+    disposed.on('destroy', () => destroyed.push('disposed'));
 
     group.destroyChildren();
 
-    assert.deepEqual(destroyed, ['n0', 'n2']);
-    assert.equal(second.getParent(), other);
-    assert.deepEqual(other.getChildren(), [second]);
+    assert.deepEqual(destroyed, ['disposed']);
+    assert.deepEqual(other.getChildren(), [moved]);
+    assert.isNull(saved.getParent());
     assert.deepEqual(group.getChildren(), [added]);
+  });
+
+  it('destroyChildren leaves a sibling removed and re-added as a new child', function () {
+    const group = new Konva.Group();
+    const first = new Konva.Rect();
+    const saved = new Konva.Rect();
+    group.add(first, saved);
+    first.on('destroy', () => {
+      saved.remove();
+      group.add(saved);
+    });
+
+    group.destroyChildren();
+
+    assert.deepEqual(group.getChildren(), [saved]);
   });
 });

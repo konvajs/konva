@@ -66,8 +66,8 @@ export abstract class Container<
     return this.children.length > 0;
   }
   /**
-   * remove all children. Children will be still in memory.
-   * If you want to completely destroy all children please use "destroyChildren" method instead
+   * Remove the current children for reuse. Children added by listeners stay.
+   * Use destroyChildren() to destroy the removed children.
    * @method
    * @name Konva.Container#removeChildren
    */
@@ -75,7 +75,9 @@ export abstract class Container<
     return this._clearChildren('remove');
   }
   /**
-   * destroy all children nodes.
+   * Detach the current children together, then destroy them in order.
+   * Children added by listeners stay. A listener can move or remove a
+   * sibling before its turn to keep it from being destroyed.
    * @method
    * @name Konva.Container#destroyChildren
    */
@@ -83,30 +85,26 @@ export abstract class Container<
     return this._clearChildren('destroy');
   }
   _clearChildren(dispose: 'remove' | 'destroy') {
-    // the children are detached below before their own remove() runs, so end
-    // their drags here, while they still reach the stage
+    // A listener can remove and re-add the same node, even during dragend.
+    // A separate token for each call also handles nested clears.
+    const children = this.getChildren();
+    const batch = Symbol();
+    for (const child of children) child._pendingClear = batch;
+
+    // dragend bubbles while the original children can still reach the stage.
     DD._endDragsOf((node) => this.isAncestorOf(node));
     return Node._updateBatch(() => {
-      // listeners of a disposed child can move children in or out of this
-      // container, so dispose only the children it holds now, and only while
-      // they are still here
-      this.children.slice().forEach((child) => {
-        if (child.parent !== this) {
-          return;
-        }
-        // reset parent to prevent many _setChildrenIndices calls
-        child.parent = null;
-        child.index = 0;
-        child[dispose]();
+      // Keep additions from dragend in the live list, with their new indices.
+      this.children = this.children.filter((child) => {
+        if (child._pendingClear !== batch) return true;
+        child._detach();
+        return false;
       });
-      // keep the children those listeners added
-      this.children = this.children.filter((child) => child.parent === this);
-      this.children.forEach((child, n) => {
-        child.index = n;
-      });
-      // because all children were detached from parent, request draw via container
-      this._notifySubtreeChange();
-      this._requestDraw();
+      this._setChildrenIndices();
+
+      for (const child of children) {
+        if (child._pendingClear === batch) child[dispose]();
+      }
       return this;
     });
   }
@@ -139,8 +137,8 @@ export abstract class Container<
     child.index = this.children.length;
     child.parent = this;
     this.children.push(child);
-    // Transform change listeners can move the child while caches are cleared.
     child._clearCaches();
+    child._parentChanged();
     this._fire('add', { child });
     this._notifySubtreeChange();
     this._requestDraw();
@@ -305,6 +303,10 @@ export abstract class Container<
     });
 
     return arr;
+  }
+  _clearCaches() {
+    super._clearCaches();
+    this.children.forEach((child) => child._clearCaches());
   }
   _clearSelfAndDescendantCache(attr?: string) {
     // Perf: an absoluteTransform cascade is an update batch, so a listener on
