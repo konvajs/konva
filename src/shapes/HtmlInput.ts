@@ -23,6 +23,7 @@ export class HtmlInput {
     const { stage } = source;
     if (enabled) {
       const input = (stage._htmlInput ??= new HtmlInput(stage));
+      if (input.sources.has(source)) return;
       input.sources.add(source);
       if (source.painted) input.update();
     } else {
@@ -154,7 +155,8 @@ function scan(
   { x, y, width, height }: IRect,
   regions: Map<Shape, Region>
 ) {
-  const stride = width + 2;
+  const right = x + width,
+    bottom = y + height;
   const layers = stage.children
     .slice(firstLayer)
     .reverse()
@@ -166,33 +168,57 @@ function scan(
         layer.getHitCanvas().height
     )
     .map((layer) => {
-      const pixels = layer
-        .getHitCanvas()
+      const canvas = layer.getHitCanvas(),
+        ratio = canvas.pixelRatio;
+      const left = Math.floor(x * ratio) - 1,
+        top = Math.floor(y * ratio) - 1;
+      const stride = Math.ceil(right * ratio) - left + 1;
+      const pixels = canvas
         .getContext()
-        .getImageData(x - 1, y - 1, stride, height + 2).data;
+        .getImageData(
+          left,
+          top,
+          stride,
+          Math.ceil(bottom * ratio) - top + 1
+        ).data;
       return {
         layer,
+        ratio,
+        left,
+        top,
+        stride,
         pixels,
         words: new Uint32Array(pixels.buffer),
+        row: 0,
         runEnd: 0,
       };
     });
   const colors = new Map<number, Shape>();
-  for (let row = 0; row < height; row++) {
-    const rowStart = (row + 1) * stride + 1;
-    for (let start = 0; start < width;) {
-      const index = rowStart + start;
-      let end = width;
+  // Advance in stage coordinates to the next pixel boundary of any layer.
+  // Rounding down a boundary such as (29 / 1.1) * 1.1 can revisit a pixel.
+  const pixel = (v: number) => Math.floor(v + 1e-8);
+  for (let row = y; row < bottom;) {
+    let nextRow = bottom;
+    for (const hit of layers) {
+      const py = pixel(row * hit.ratio);
+      hit.row = (py - hit.top) * hit.stride;
+      hit.runEnd = 0;
+      nextRow = Math.min(nextRow, (py + 1) / hit.ratio);
+    }
+    for (let start = x; start < right;) {
+      let end = right;
       for (const hit of layers) {
-        const { layer, pixels, words } = hit;
+        const { layer, pixels, words, ratio, stride } = hit;
+        const px = pixel(start * ratio);
+        const index = hit.row + px - hit.left;
         const color = words[index];
         // A long transparent run may span many shapes on lower layers.
         if (index >= hit.runEnd) {
           let next = index + 1;
-          while (next < rowStart + width && words[next] === color) next++;
+          while (next < hit.row + stride - 1 && words[next] === color) next++;
           hit.runEnd = next;
         }
-        end = Math.min(end, hit.runEnd - rowStart);
+        end = Math.min(end, (hit.left + hit.runEnd - hit.row) / ratio);
         if (!color) continue;
         let shape = colors.get(color);
         if (!shape) {
@@ -200,7 +226,7 @@ function scan(
           if (shape) colors.set(color, shape);
           else {
             // Neighbours can differ even for consecutive identical colors.
-            end = start + 1;
+            end = Math.min(end, (px + 1) / ratio);
             const ring = getHitRing(
               pixels,
               4 * index,
@@ -211,20 +237,27 @@ function scan(
             shape = ring.shape;
             if (ring.max !== undefined) {
               shape =
-                layer.getIntersection({ x: x + start, y: y + row }) ??
-                undefined;
+                layer.getIntersection({
+                  x: (px + 0.5) / ratio,
+                  y: (pixel(row * ratio) + 0.5) / ratio,
+                }) ?? undefined;
             }
           }
         }
         if (shape) {
-          regions.get(shape)?.add(x + start, x + end, y + row);
+          regions.get(shape)?.add(start, end, row, nextRow);
           break;
         }
       }
       start = end;
     }
+    row = nextRow;
   }
 }
+
+// A CSS path includes its edges. Konva's floor() excludes the right and
+// bottom edges. Move those just inside using the float32 value below one.
+const INSIDE = 1 - 2 ** -24;
 
 // Merge runs on successive rows. A rectangular card needs just one rect.
 class Region {
@@ -239,18 +272,18 @@ class Region {
     this.bounds = bounds;
     this.source = source;
   }
-  add(left: number, right: number, y: number) {
+  add(left: number, right: number, y: number, bottom: number) {
     if (left !== this.left || right !== this.right || this.bottom !== y) {
       this.flush();
       this.left = left;
       this.right = right;
       this.top = y;
     }
-    this.bottom = y + 1;
+    this.bottom = bottom;
   }
   private flush() {
     if (this.left >= 0)
-      this.path += `M${this.left} ${this.top}H${this.right}V${this.bottom}H${this.left}Z`;
+      this.path += `M${this.left} ${this.top}H${this.right * INSIDE}V${this.bottom * INSIDE}H${this.left}Z`;
   }
   apply() {
     this.flush();

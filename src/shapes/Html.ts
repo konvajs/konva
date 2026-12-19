@@ -1,6 +1,7 @@
 import { Factory } from '../Factory.ts';
 import type { ShapeConfig } from '../Shape.ts';
 import { Shape } from '../Shape.ts';
+import { Node } from '../Node.ts';
 import { _registerNode } from '../Global.ts';
 import { getBooleanValidator } from '../Validators.ts';
 import type { GetSet } from '../types.ts';
@@ -46,35 +47,62 @@ export interface HtmlConfig extends ShapeConfig {
  * const image = stage.toDataURL();
  */
 export class Html extends Shape<HtmlConfig> {
-  private source?: HtmlCanvas;
+  private mounted?: HtmlCanvas;
+
+  // A Transformer can measure the new element before the batch commits.
+  private get source() {
+    const source = this.mounted;
+    if (
+      source &&
+      source.element === this.attrs.element &&
+      source.stage === this.getStage()
+    )
+      return source;
+  }
 
   constructor(config?: HtmlConfig) {
     super(config);
-    this.on('elementChange.konva', this._syncElement);
-    this.on(
-      'interactiveChange.konva',
-      () => this.source && HtmlInput.set(this.source, this.interactive())
-    );
+    this.on('elementChange.konva', this._queueSync);
+    this.on('interactiveChange.konva', this._queueSync);
     this.on('widthChange.konva heightChange.konva', () => this.source?.size());
   }
 
   // Parent changes walk descendants, including children of a cached group.
   _clearCaches() {
     super._clearCaches();
-    this._syncElement();
+    this._queueSync();
   }
-  private _syncElement() {
-    const stage = this.getStage();
-    const element = this.element();
-    if (
-      this.source &&
-      this.source.stage === stage &&
-      this.source.element === element
-    )
-      return;
-    this.source?.release();
-    this.source =
-      stage && element ? HtmlCanvas.create(this, stage, element) : undefined;
+  private static pending = new Set<Html>();
+  private _queueSync() {
+    Html.pending.add(this);
+    Node._runAfterUpdateBatch(Html._syncElements);
+  }
+  private static _syncElements() {
+    const nodes = Html.pending;
+    Html.pending = new Set();
+    // Release all old owners before a swap. DOM callbacks during either
+    // pass queue a new batch, so they cannot interrupt the handoff.
+    Node._updateBatch(() => {
+      for (const node of nodes) {
+        if (node.mounted && !node.source) {
+          const previous = node.mounted;
+          node.mounted = undefined;
+          previous.release();
+        }
+      }
+      for (const node of nodes) {
+        const stage = node.getStage();
+        const element = node.element();
+        if (!stage || !element) continue;
+        if (!node.mounted) {
+          node.mounted = HtmlCanvas.create(node, stage, element);
+          node.mounted?.mount();
+        } else {
+          node.mounted.size();
+          HtmlInput.set(node.mounted, node.interactive());
+        }
+      }
+    });
   }
 
   /**
@@ -87,6 +115,14 @@ export class Html extends Shape<HtmlConfig> {
    * @returns {Promise<void>}
    */
   ready(): Promise<void> {
+    // Bind the request to the element at the end of this batch, before
+    // another synchronous edit can replace it.
+    if (Node._updateBatchDepth) {
+      this._queueSync();
+      return new Promise<void>((resolve) => {
+        Node._runAfterUpdateBatch(() => resolve(this.ready()));
+      });
+    }
     return (
       this.source?.ready() ??
       Promise.reject(
@@ -97,6 +133,9 @@ export class Html extends Shape<HtmlConfig> {
     );
   }
 
+  _useBufferCanvas(forceFill?: boolean, opacity = this.getAbsoluteOpacity()) {
+    return super._useBufferCanvas(true, opacity);
+  }
   _sceneFunc(context: Context) {
     const source = this.source;
     const width = this.width(),
@@ -108,10 +147,10 @@ export class Html extends Shape<HtmlConfig> {
       height * Math.hypot(t.c, t.d)
     );
     if (!canvas) return;
-    if (this.hasFill() || this.hasStroke()) this._hitFunc(context);
+    // A stroke belongs between the background and the HTML, as in Image.
+    if (this.hasStroke()) this._hitFunc(context);
     context.drawImage(canvas, 0, 0, width, height);
-    if (!this.interactive() && context.canvas === this.getLayer()?.getCanvas())
-      source.geometry();
+    if (!this.interactive()) source.geometry();
   }
   _hitFunc(context: Context) {
     if (!this.source?.painted || this.width() <= 0 || this.height() <= 0)
@@ -128,8 +167,7 @@ export class Html extends Shape<HtmlConfig> {
     return this.attrs.height ?? this.source?.height ?? 0;
   }
   clone(obj?: any) {
-    const element = this.element()?.cloneNode(true) as HTMLElement | undefined;
-    if (element) this.source?.restore(element);
+    const element = HtmlCanvas.clone(this.element());
     return super.clone({ element, ...obj });
   }
   element: GetSet<HTMLElement | undefined, this>;

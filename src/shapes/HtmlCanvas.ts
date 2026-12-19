@@ -1,4 +1,6 @@
 import type { Stage } from '../Stage.ts';
+import { SceneCanvas } from '../Canvas.ts';
+import type { SceneContext } from '../Context.ts';
 import type { Html } from './Html.ts';
 import { HtmlInput } from './HtmlInput.ts';
 import { Util } from '../Util.ts';
@@ -22,7 +24,7 @@ interface DrawableContext extends CanvasRenderingContext2D {
   ): void;
 }
 
-const owners = new WeakSet<HTMLElement>();
+const owners = new WeakMap<HTMLElement, HtmlCanvas>();
 const MAX_BITMAP_SIZE = 4096;
 
 // The browser only paints an element into its owning canvas. Keep the latest
@@ -31,23 +33,21 @@ export class HtmlCanvas {
   readonly stage: Stage;
   readonly element: HTMLElement;
   readonly canvas: DrawableCanvas;
-  private context: DrawableContext;
+  private scene: SceneCanvas;
+  private background?: string | CanvasGradient | CanvasPattern;
   readonly node: Html;
-  private style: Partial<
-    Pick<CSSStyleDeclaration, 'width' | 'height' | 'boxSizing'>
-  > = {};
+  private style = new Map<string, [value: string, priority: string]>();
   private drawable: string | null;
   private dirty = true;
   width = 0;
   height = 0;
-  private pending?: Promise<void>;
-  private cancel?: () => void;
+  private pending = new Set<() => void>();
 
   static create(node: Html, stage: Stage, element: HTMLElement) {
-    const canvas = stage.content?.ownerDocument.createElement(
-      'canvas'
-    ) as DrawableCanvas;
-    const context = canvas?.getContext('2d') as DrawableContext;
+    const scene =
+      stage.content && new SceneCanvas({ pixelRatio: 1, width: 1, height: 1 });
+    const canvas = scene?._canvas as DrawableCanvas;
+    const context = scene?.context._context as DrawableContext;
     if (
       !canvas?.requestPaint ||
       !canvas.updateElementGeometry ||
@@ -64,27 +64,35 @@ export class HtmlCanvas {
       );
       return;
     }
-    return new HtmlCanvas(node, stage, element, canvas, context);
+    return new HtmlCanvas(node, stage, element, scene);
+  }
+  static clone(element?: HTMLElement) {
+    if (!element) return;
+    const copy = element.cloneNode(true) as HTMLElement;
+    owners.get(element)?.restore(copy);
+    return copy;
   }
   private constructor(
     node: Html,
     stage: Stage,
     element: HTMLElement,
-    canvas: DrawableCanvas,
-    context: DrawableContext
+    scene: SceneCanvas
   ) {
     this.node = node;
     this.stage = stage;
     this.element = element;
-    this.canvas = canvas;
-    this.context = context;
-    owners.add(element);
+    this.scene = scene;
+    const canvas = (this.canvas = scene._canvas as DrawableCanvas);
+    owners.set(element, this);
     this.drawable = element.getAttribute('drawable');
     canvas.setAttribute('content', 'drawable');
-    canvas.width = canvas.height = 1;
     canvas.style.cssText =
-      'position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;z-index:1';
+      'position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;user-select:text;z-index:1';
     canvas.inert = true;
+  }
+
+  mount() {
+    const { element, canvas, stage, node } = this;
     element.setAttribute('drawable', '');
     this.size();
     canvas.appendChild(element);
@@ -98,19 +106,24 @@ export class HtmlCanvas {
     const { style } = this.element;
     // Only override properties owned by explicit sizing attributes. CSS may
     // change independently while a dimension is measured by the browser.
-    const set = (key: 'width' | 'height' | 'boxSizing', value?: string) => {
+    const set = (key: string, value?: string) => {
+      const original = this.style.get(key);
       if (value !== undefined) {
-        this.style[key] ??= style[key];
-        style[key] = value;
-      } else if (this.style[key] !== undefined) {
-        style[key] = this.style[key]!;
-        delete this.style[key];
+        if (!original)
+          this.style.set(key, [
+            style.getPropertyValue(key),
+            style.getPropertyPriority(key),
+          ]);
+        style.setProperty(key, value);
+      } else if (original) {
+        style.setProperty(key, ...original);
+        this.style.delete(key);
       }
     };
     set('width', width == null ? undefined : width + 'px');
     set('height', height == null ? undefined : height + 'px');
     set(
-      'boxSizing',
+      'box-sizing',
       width == null && height == null ? undefined : 'border-box'
     );
   }
@@ -136,19 +149,18 @@ export class HtmlCanvas {
   };
 
   ready() {
-    if (this.pending) return this.pending;
     const { canvas } = this;
     // Chrome may lay out an offscreen canvas without recording pixels.
     // A canvas removed before paint never receives its paint event. Observe
     // only while waiting for an export, including CSS clipping by ancestors.
-    this.pending = new Promise<void>((resolve, reject) => {
+    return new Promise<void>((resolve, reject) => {
       let visible = false,
         painted = false;
       const finish = (error?: string) => {
         if (!error && (!visible || !painted)) return;
         observer.disconnect();
         canvas.removeEventListener('paint', onPaint);
-        this.pending = this.cancel = undefined;
+        this.pending.delete(cancel);
         if (error) reject(new Error(error));
         else resolve();
       };
@@ -168,12 +180,12 @@ export class HtmlCanvas {
             : 'Konva.Html needs a painted element with nonzero size.'
         );
       };
-      this.cancel = () => finish('Konva.Html was detached before paint.');
+      const cancel = () => finish('Konva.Html was detached before paint.');
+      this.pending.add(cancel);
       observer.observe(this.stage.content);
-      canvas.addEventListener('paint', onPaint);
+      canvas.addEventListener('paint', onPaint, { once: true });
       canvas.requestPaint();
     });
-    return this.pending;
   }
 
   get painted() {
@@ -185,19 +197,38 @@ export class HtmlCanvas {
   }
 
   bitmap(width: number, height: number) {
-    const { canvas, context } = this;
+    const { canvas, scene, node } = this;
     if (!canvas.isConnected) return canvas;
+    const context = scene.context as SceneContext;
+    const native = context._context as DrawableContext;
+    // Combine a background with the HTML before applying opacity and shadow.
+    // A stage-sized buffer would discard offscreen pixels casting a shadow.
+    const background =
+      node.hasFill() && !node.hasStroke()
+        ? context._getFillStyle(node)
+        : undefined;
     width = Math.min(MAX_BITMAP_SIZE, Math.max(1, Math.ceil(width)));
     height = Math.min(MAX_BITMAP_SIZE, Math.max(1, Math.ceil(height)));
-    if (canvas.width !== width || canvas.height !== height || this.dirty) {
+    const resize = canvas.width !== width || canvas.height !== height;
+    if (resize || this.dirty || this.background !== background) {
       if (!this.element.checkVisibility({ visibilityProperty: true })) return;
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-      context.reset();
-      context.drawElementImage(this.element, 0, 0, width, height, {
+      if (resize) {
+        scene.setSize(width, height);
+        canvas.style.width = canvas.style.height = '100%';
+      }
+      native.reset();
+      if (background !== undefined) {
+        native.scale(width / node.width(), height / node.height());
+        native.rect(0, 0, node.width(), node.height());
+        context.fillShape(node);
+        native.resetTransform();
+      }
+      native.drawElementImage(this.element, 0, 0, width, height, {
         preserveElementGeometry: true,
       });
-      this.dirty = false;
+      this.background = background;
+      // Patterns and gradients can be edited in place.
+      this.dirty = typeof background === 'object';
     }
     return canvas;
   }
@@ -222,16 +253,18 @@ export class HtmlCanvas {
     this.canvas.style.pointerEvents = clip ? 'auto' : 'none';
     this.canvas.style.clipPath = clip;
   }
-  restore(element: HTMLElement) {
+  private restore(element: HTMLElement) {
     if (this.drawable === null) element.removeAttribute('drawable');
     else element.setAttribute('drawable', this.drawable);
-    Object.assign(element.style, this.style);
+    this.style.forEach((original, key) =>
+      element.style.setProperty(key, ...original)
+    );
   }
   release() {
     HtmlInput.set(this, false);
     const { canvas, element } = this;
     canvas.removeEventListener('paint', this.paint);
-    this.cancel?.();
+    this.pending.forEach((cancel) => cancel());
     owners.delete(element);
     if (element.parentNode === canvas) element.remove();
     this.restore(element);

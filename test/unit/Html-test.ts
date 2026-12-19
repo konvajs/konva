@@ -154,7 +154,7 @@ describe('Html', function () {
 
       html.height(undefined);
       await nextPaint(html);
-      html.element(undefined);
+      html.setAttrs({ width: 100, element: undefined });
       assert.equal(tr.height(), 0);
       assert.equal(groupTr.height(), 0);
     });
@@ -173,7 +173,7 @@ describe('Html', function () {
       assert.equal(pixel(layer, 95, 30), RED);
       assert.equal(pixel(layer, 105, 30), EMPTY);
 
-      element.style.width = '96px';
+      element.style.setProperty('width', '96px', 'important');
       await nextPaint(html);
       assert.equal(html.width(), 96);
       assert.equal(element.offsetWidth, 96);
@@ -185,6 +185,99 @@ describe('Html', function () {
       html.width(undefined);
       await nextPaint(html);
       assert.equal(html.width(), 96);
+      assert.equal(element.style.getPropertyPriority('width'), 'important');
+    });
+
+    it('waits for edits made during a layout change before exporting', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const element = makeElement('red');
+      const html = new Konva.Html({ element, width: 100 });
+      let exported: Promise<HTMLCanvasElement>;
+      html.on('heightChange', () => {
+        element.style.background = 'lime';
+        exported = html.ready().then(() => stage.toCanvas());
+      });
+      layer.add(html);
+      await html.ready();
+      const context = (await exported!).getContext('2d')!;
+      assert.deepEqual(
+        [...context.getImageData(20, 20, 1, 1).data],
+        [0, 255, 0, 255]
+      );
+    });
+
+    it('waits for elements swapped in the current update batch', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const red = makeElement('red');
+      const blue = makeElement('blue');
+      const first = new Konva.Html({ element: blue, width: 100 });
+      const second = new Konva.Html({ element: red, x: 100, width: 100 });
+      layer.add(first, second);
+      await Promise.all([first.ready(), second.ready()]);
+      const finish = Konva.beginUpdateBatch();
+      let painted: Promise<void>[];
+      try {
+        first.element(undefined);
+        second.element(blue);
+        first.element(red);
+        painted = [first.ready(), second.ready()];
+      } finally {
+        finish();
+      }
+      await Promise.all(painted);
+      layer.draw();
+      assert.equal(pixel(layer, 20, 20), RED);
+      assert.equal(pixel(layer, 120, 20), '0,0,255,255');
+    });
+
+    it('keeps size and input changes when a batch restores the original element', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const element = makeElement('red');
+      const html = new Konva.Html({ element, width: 120, interactive: true });
+      layer.add(html);
+      await nextPaint(html);
+      const { left, top } = stage.content.getBoundingClientRect();
+      const exposed = () =>
+        element.contains(document.elementFromPoint(left + 30, top + 20));
+      assert.isTrue(exposed());
+      const finish = Konva.beginUpdateBatch();
+      try {
+        html.element(makeElement('blue'));
+        html.width(75);
+        html.interactive(false);
+        html.element(element);
+      } finally {
+        finish();
+      }
+      await nextPaint(html);
+      assert.equal(element.offsetWidth, 75);
+      assert.isFalse(exposed());
+    });
+
+    it('resets auto size on an attached Transformer when a batch removes the node', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const html = new Konva.Html({ element: makeElement('red'), width: 100 });
+      const tr = new Konva.Transformer({ nodes: [html] });
+      layer.add(html, tr);
+      await nextPaint(html);
+      assert.equal(tr.height(), 50);
+      const finish = Konva.beginUpdateBatch();
+      try {
+        html.width(75);
+        html.remove();
+      } finally {
+        finish();
+      }
+      assert.equal(tr.height(), 0);
+      html.destroy();
     });
 
     it('rejects an unavailable paint and recovers when visible again', async function () {
@@ -205,9 +298,13 @@ describe('Html', function () {
       await nextPaint(html);
       assert.equal(pixel(layer, 20, 20), RED);
 
-      const pending = html.ready();
+      let pending: Promise<void>;
+      html.on('widthChange', () => {
+        pending = html.ready();
+      });
+      html.setAttrs({ width: 200 });
       html.element(makeElement('lime'));
-      assert.instanceOf(await pending.catch((e) => e), Error);
+      assert.instanceOf(await pending!.catch((e) => e), Error);
       await nextPaint(html);
       assert.equal(pixel(layer, 20, 20), '0,255,0,255');
     });
@@ -234,7 +331,7 @@ describe('Html', function () {
         width: 100,
         element: makeElement('red'),
       });
-      html.element()!.style.width = '75px';
+      html.element()!.style.setProperty('width', '75px', 'important');
       layer.add(html);
       await nextPaint(html);
       const clone = html.clone({ x: 200 });
@@ -242,6 +339,10 @@ describe('Html', function () {
       clone.width(undefined);
       await nextPaint(clone);
       assert.equal(clone.width(), 75, 'clone restores the original CSS width');
+      assert.equal(
+        clone.element()!.style.getPropertyPriority('width'),
+        'important'
+      );
       assert.equal(html.width(), 100);
       assert.notEqual(clone.element(), html.element());
       assert.equal(pixel(layer, 30, 30), RED);
@@ -252,6 +353,34 @@ describe('Html', function () {
       layer.draw();
       assert.equal(pixel(layer, 30, 30), EMPTY);
       assert.equal(pixel(layer, 210, 30), RED);
+    });
+
+    it('clones the original CSS during a batched removal', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const element = makeElement('red');
+      element.style.setProperty('width', '70px', 'important');
+      const html = new Konva.Html({ element, width: 110 });
+      layer.add(html);
+      const finish = Konva.beginUpdateBatch();
+      let clone: Konva.Html;
+      try {
+        html.remove();
+        clone = html.clone({ width: undefined });
+      } finally {
+        finish();
+      }
+      html.destroy();
+      layer.add(clone);
+      await nextPaint(clone);
+      assert.equal(clone.width(), 70);
+      clone.destroy();
+      assert.isFalse(clone.element()!.hasAttribute('drawable'));
+      assert.equal(
+        clone.element()!.style.getPropertyPriority('width'),
+        'important'
+      );
     });
 
     it('redraws only its own layer when the element changes', async function () {
@@ -306,6 +435,65 @@ describe('Html', function () {
       outer.rotation(-10);
       layer.draw();
       check();
+    });
+
+    it('applies opacity once across the HTML, fill and stroke', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const element = makeElement('transparent');
+      (element.firstChild as HTMLElement).style.cssText =
+        'height:50px;width:50px;background:red';
+      const html = new Konva.Html({
+        x: 10,
+        y: 10,
+        width: 100,
+        element,
+        fill: 'blue',
+        opacity: 0.5,
+      });
+      layer.add(html);
+      await nextPaint(html);
+      assert.equal(pixel(layer, 30, 30), '255,0,0,128');
+      assert.equal(pixel(layer, 80, 30), '0,0,255,128');
+      html.fill('lime');
+      layer.draw();
+      assert.equal(pixel(layer, 80, 30), '0,255,0,128');
+      html.fill(undefined);
+      html.stroke('blue').strokeWidth(12);
+      layer.draw();
+      assert.equal(pixel(layer, 13, 30), '255,0,0,128');
+      assert.equal(pixel(layer, 80, 30), EMPTY);
+    });
+
+    it('casts a shadow from an offscreen background and respects the stroke shadow setting', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const html = new Konva.Html({
+        x: -110,
+        y: 10,
+        width: 100,
+        element: makeElement('red'),
+        fill: 'blue',
+        shadowColor: 'lime',
+        shadowOffsetX: 160,
+      });
+      layer.add(html);
+      await nextPaint(html);
+      assert.equal(pixel(layer, 75, 30), '0,255,0,255');
+      html.opacity(0.5);
+      layer.draw();
+      assert.equal(pixel(layer, 75, 30), '0,255,0,128');
+      html
+        .x(10)
+        .opacity(1)
+        .stroke('blue')
+        .strokeWidth(20)
+        .shadowForStrokeEnabled(false);
+      layer.draw();
+      assert.equal(pixel(layer, 165, 30), EMPTY);
+      assert.equal(pixel(layer, 175, 30), '0,255,0,255');
     });
 
     it('is exported, cached and filtered like other shapes', async function () {
@@ -463,6 +651,43 @@ describe('Html', function () {
       assert.isTrue(bottom.element()!.contains(target(80)));
     });
 
+    it('keeps controls and covers aligned across different hit canvas ratios', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer(),
+        overlay = new Konva.Layer();
+      stage.add(layer, overlay);
+      layer.getHitCanvas().setPixelRatio(0.5);
+      overlay.getHitCanvas().setPixelRatio(2);
+      const element = makeElement('red');
+      const html = new Konva.Html({
+        element,
+        x: 24,
+        y: 12,
+        width: 200,
+        height: 100,
+        interactive: true,
+      });
+      layer.add(html);
+      overlay.add(
+        new Konva.Rect({ x: 100, y: 36, width: 50, height: 40, fill: 'blue' })
+      );
+      await nextPaint(html);
+      const { left, top } = stage.content.getBoundingClientRect();
+      const exposed = (x: number, y: number) =>
+        element.contains(document.elementFromPoint(left + x, top + y));
+      assert.isTrue(exposed(178, 80));
+      assert.isFalse(exposed(120, 60));
+      assert.isTrue(exposed(120, 90));
+      assert.isFalse(exposed(100, 60), 'left edge belongs to the cover');
+      assert.isFalse(exposed(120, 36), 'top edge belongs to the cover');
+      assert.isTrue(exposed(150, 60), 'right edge belongs to the control');
+      assert.isTrue(exposed(120, 76), 'bottom edge belongs to the control');
+      layer.getHitCanvas().setPixelRatio(2);
+      overlay.getHitCanvas().setPixelRatio(0.5);
+      stage.draw();
+      assert.isFalse(exposed(120, 61.25));
+    });
+
     it('uses the same side of a thin diagonal as Konva hit testing', async function () {
       const stage = addVisibleStage();
       const layer = new Konva.Layer(),
@@ -494,6 +719,21 @@ describe('Html', function () {
           'row ' + y
         );
       }
+    });
+
+    it('allows native selection of ordinary HTML text', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const element = makeElement('red', 'Select me');
+      const html = new Konva.Html({ element, width: 120, interactive: true });
+      layer.add(html);
+      await nextPaint(html);
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(element);
+      const selected = selection.toString();
+      selection.removeAllRanges();
+      assert.equal(selected, 'Select me');
     });
 
     it('only exposes live controls to browser focus', async function () {
@@ -541,6 +781,134 @@ describe('Html', function () {
       assert.isFalse(element.isConnected);
       assert.isFalse(canFocus());
       group.destroy();
+    });
+
+    it('keeps the focused control mounted when moving a group between layers', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      const front = new Konva.Layer();
+      stage.add(layer, front);
+      const group = new Konva.Group();
+      const element = makeElement('red', '<input>');
+      const field = element.querySelector('input')!;
+      const html = new Konva.Html({ element, width: 120, interactive: true });
+      group.add(html);
+      layer.add(group);
+      await nextPaint(html);
+      field.focus();
+      group.moveTo(front);
+      stage.draw();
+      assert.equal(pixel(front, 20, 40), RED);
+      assert.strictEqual(document.activeElement, field);
+    });
+
+    it('keeps additions made by a disconnect callback while clearing the layer', function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const replacement = new Konva.Rect();
+      customElements.define(
+        'konva-replace-on-disconnect',
+        class extends HTMLElement {
+          disconnectedCallback() {
+            layer.add(replacement);
+          }
+        }
+      );
+      const element = document.createElement('konva-replace-on-disconnect');
+      layer.add(new Konva.Html({ element }));
+      layer.destroyChildren();
+      assert.deepEqual(layer.getChildren(), [replacement]);
+    });
+
+    it('keeps siblings mounted correctly when callbacks remove a node during a group change', function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const group = new Konva.Group();
+      const html = new Konva.Html();
+      const sibling = makeElement('blue');
+      let onConnect = true;
+      customElements.define(
+        'konva-unmount-on-connect',
+        class extends HTMLElement {
+          connectedCallback() {
+            if (onConnect) html.remove();
+          }
+          disconnectedCallback() {
+            if (!onConnect) html.remove();
+          }
+        }
+      );
+      const element = document.createElement('konva-unmount-on-connect');
+      html.element(element);
+      group.add(html, new Konva.Html({ element: sibling }));
+      layer.add(group);
+      assert.isNull(element.parentNode);
+      assert.isTrue(sibling.isConnected);
+      onConnect = false;
+      group.add(html);
+      html.moveToBottom();
+      group.remove();
+      assert.isFalse(sibling.isConnected);
+      group.destroy();
+      html.destroy();
+    });
+
+    it('applies connection-time changes to the replacement element only', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const original = makeElement('red');
+      const html = new Konva.Html({
+        element: original,
+        width: 145,
+        height: 90,
+      });
+      layer.add(html);
+      customElements.define(
+        'konva-resize-on-connect',
+        class extends HTMLElement {
+          connectedCallback() {
+            html.width(150);
+            html.interactive(true);
+          }
+        }
+      );
+      const replacement = document.createElement('konva-resize-on-connect');
+      replacement.style.display = 'block';
+      replacement.tabIndex = 0;
+      html.element(replacement);
+      await nextPaint(html);
+      assert.equal(original.style.width, '');
+      assert.equal(replacement.offsetWidth, 150);
+      replacement.focus();
+      assert.strictEqual(document.activeElement, replacement);
+      html.destroy();
+      assert.isFalse(replacement.isConnected);
+    });
+
+    it('removes the correct sibling when a disconnect callback changes the layer', function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const sibling = new Konva.Rect();
+      const last = new Konva.Rect();
+      customElements.define(
+        'konva-remove-sibling',
+        class extends HTMLElement {
+          disconnectedCallback() {
+            sibling.remove();
+          }
+        }
+      );
+      const element = document.createElement('konva-remove-sibling');
+      const html = new Konva.Html({ element });
+      layer.add(html, sibling, last);
+      html.remove();
+      assert.deepEqual(layer.getChildren(), [last]);
+      html.destroy();
+      sibling.destroy();
     });
 
     it('moves the element with the node, and gives it back on destroy', async function () {
