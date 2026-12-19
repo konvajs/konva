@@ -90,7 +90,7 @@ export class HtmlCanvas {
     canvas.appendChild(element);
     canvas.addEventListener('paint', this.paint);
     stage.content.appendChild(canvas);
-    this.interactive(node.interactive());
+    HtmlInput.set(this, node.interactive());
   }
 
   size() {
@@ -169,7 +169,7 @@ export class HtmlCanvas {
         );
       };
       this.cancel = () => finish('Konva.Html was detached before paint.');
-      observer.observe(canvas);
+      observer.observe(this.stage.content);
       canvas.addEventListener('paint', onPaint);
       canvas.requestPaint();
     });
@@ -214,21 +214,6 @@ export class HtmlCanvas {
     });
   }
 
-  interactive(enabled: boolean) {
-    const stage = this.stage;
-    if (enabled) {
-      const manager = (stage._htmlInput ??= new HtmlInput(stage));
-      manager.sources.add(this);
-      if (this.painted) manager.update();
-    } else {
-      this.input('');
-      if (
-        stage._htmlInput?.sources.delete(this) &&
-        !stage._htmlInput.sources.size
-      )
-        stage._htmlInput = undefined;
-    }
-  }
   private clip = '';
   input(clip: string) {
     if (this.clip === clip) return;
@@ -237,16 +222,19 @@ export class HtmlCanvas {
     this.canvas.style.pointerEvents = clip ? 'auto' : 'none';
     this.canvas.style.clipPath = clip;
   }
+  restore(element: HTMLElement) {
+    if (this.drawable === null) element.removeAttribute('drawable');
+    else element.setAttribute('drawable', this.drawable);
+    Object.assign(element.style, this.style);
+  }
   release() {
-    this.interactive(false);
+    HtmlInput.set(this, false);
     const { canvas, element } = this;
     canvas.removeEventListener('paint', this.paint);
     this.cancel?.();
     owners.delete(element);
     if (element.parentNode === canvas) element.remove();
-    if (this.drawable === null) element.removeAttribute('drawable');
-    else element.setAttribute('drawable', this.drawable);
-    Object.assign(element.style, this.style);
+    this.restore(element);
     canvas.remove();
     Util.releaseCanvas(canvas);
   }

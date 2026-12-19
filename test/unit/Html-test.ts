@@ -54,7 +54,7 @@ describe('Html', function () {
     stage.add(layer);
     const element = isNode
       ? ({ style: {} } as HTMLElement)
-      : makeElement('red');
+      : makeElement('blue');
     const behind = new Konva.Rect({ width: 100, height: 100, fill: 'red' });
     layer.add(behind);
     const html = new Konva.Html({
@@ -62,6 +62,7 @@ describe('Html', function () {
       y: 10,
       width: 100,
       height: 50,
+      fill: 'lime',
       element,
     });
     layer.add(html);
@@ -233,9 +234,15 @@ describe('Html', function () {
         width: 100,
         element: makeElement('red'),
       });
+      html.element()!.style.width = '75px';
+      layer.add(html);
+      await nextPaint(html);
       const clone = html.clone({ x: 200 });
-      layer.add(html, clone);
-      await Promise.all([nextPaint(html), nextPaint(clone)]);
+      layer.add(clone);
+      clone.width(undefined);
+      await nextPaint(clone);
+      assert.equal(clone.width(), 75, 'clone restores the original CSS width');
+      assert.equal(html.width(), 100);
       assert.notEqual(clone.element(), html.element());
       assert.equal(pixel(layer, 30, 30), RED);
       assert.equal(pixel(layer, 210, 30), RED);
@@ -367,6 +374,7 @@ describe('Html', function () {
       overlay.draw();
       assert.isFalse(isTarget(170, 40));
       overlay.remove();
+      overlay.destroy();
       assert.isTrue(isTarget(170, 40));
       html.hide();
       layer.draw();
@@ -376,6 +384,51 @@ describe('Html', function () {
       assert.isTrue(isTarget(40, 40));
       html.interactive(false);
       assert.isFalse(isTarget(40, 40));
+    });
+
+    it('keeps native clicks separate and finishes a press that crossed from the scene', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const rect = new Konva.Rect({ width: 50, height: 50, fill: 'red' });
+      const element = makeElement('blue', '<button>Save</button>');
+      const button = element.querySelector('button')!;
+      const html = new Konva.Html({
+        x: 50,
+        element,
+        width: 120,
+        interactive: true,
+      });
+      layer.add(rect, html);
+      await nextPaint(html);
+      const events: string[] = [];
+      rect.on('mouseleave', () => events.push('leave'));
+      layer.on('mousedown mouseup click', (e) => events.push(e.type));
+      button.onclick = () => events.push('save');
+      function mouse(x: number, type: string) {
+        const { top, left } = stage.content.getBoundingClientRect();
+        const clientX = left + x,
+          clientY = top + 10;
+        document
+          .elementFromPoint(clientX, clientY)!
+          .dispatchEvent(
+            new MouseEvent(type, { bubbles: true, clientX, clientY })
+          );
+      }
+      mouse(65, 'mousedown');
+      mouse(65, 'mouseup');
+      mouse(65, 'click');
+      assert.deepEqual(events, ['save']);
+      events.length = 0;
+      mouse(20, 'mousemove');
+      mouse(20, 'mousedown');
+      mouse(65, 'mousemove');
+      mouse(65, 'mouseup');
+      assert.deepEqual(events, ['mousedown', 'leave', 'mouseup']);
+      events.length = 0;
+      mouse(65, 'mousedown');
+      mouse(20, 'mouseup');
+      assert.deepEqual(events, []);
     });
 
     it('routes overlapping elements through a group clip in scene order', async function () {
@@ -410,6 +463,39 @@ describe('Html', function () {
       assert.isTrue(bottom.element()!.contains(target(80)));
     });
 
+    it('uses the same side of a thin diagonal as Konva hit testing', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer(),
+        overlay = new Konva.Layer();
+      stage.add(layer, overlay);
+      const element = makeElement('blue');
+      const html = new Konva.Html({
+        element,
+        width: 200,
+        height: 80,
+        interactive: true,
+      });
+      layer.add(html);
+      overlay.add(
+        new Konva.Line({
+          points: [0, 0, 200, 80],
+          stroke: 'red',
+          strokeWidth: 1,
+          hitStrokeWidth: 1,
+        })
+      );
+      await nextPaint(html);
+      const { left, top } = stage.content.getBoundingClientRect();
+      for (let y = 17; y < 23; y++) {
+        const target = document.elementFromPoint(left + 50.5, top + y + 0.5);
+        assert.equal(
+          element.contains(target),
+          stage.getIntersection({ x: 50, y }) === html,
+          'row ' + y
+        );
+      }
+    });
+
     it('only exposes live controls to browser focus', async function () {
       const stage = addVisibleStage();
       const layer = new Konva.Layer();
@@ -428,6 +514,18 @@ describe('Html', function () {
       assert.isFalse(canFocus());
       html.interactive(true);
       assert.isTrue(canFocus());
+      // A partial clip only limits the pointer. Focus follows the DOM
+      // until the entire HTML node is covered.
+      const cover = new Konva.Rect({ width: 50, height: 50, fill: 'blue' });
+      layer.add(cover);
+      layer.draw();
+      field.blur();
+      assert.isTrue(canFocus());
+      cover.width(100);
+      layer.draw();
+      field.blur();
+      assert.isFalse(canFocus());
+      cover.destroy();
       group.listening(false);
       layer.draw();
       field.blur();
@@ -442,6 +540,7 @@ describe('Html', function () {
       group.remove();
       assert.isFalse(element.isConnected);
       assert.isFalse(canFocus());
+      group.destroy();
     });
 
     it('moves the element with the node, and gives it back on destroy', async function () {
@@ -474,6 +573,7 @@ describe('Html', function () {
       layer.add(new Konva.Rect());
       other.remove();
       assert.equal(layer.getChildren().length, 1);
+      other.destroy();
     });
   });
 });

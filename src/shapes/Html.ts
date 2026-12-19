@@ -5,6 +5,7 @@ import { _registerNode } from '../Global.ts';
 import { getBooleanValidator } from '../Validators.ts';
 import type { GetSet } from '../types.ts';
 import type { Context } from '../Context.ts';
+import { HtmlInput } from './HtmlInput.ts';
 import { HtmlCanvas } from './HtmlCanvas.ts';
 
 export interface HtmlConfig extends ShapeConfig {
@@ -23,6 +24,8 @@ export interface HtmlConfig extends ShapeConfig {
  * Use interactive: true to let the browser handle typing, selection and
  * clicks on exposed parts of the shape. Use a separate shape as a drag
  * handle. Cached or non-listening content cannot receive native input.
+ * Clipping affects pointer targeting. Keyboard focus follows the DOM within
+ * each partly exposed element. Use separate nodes for independent controls.
  * The browser must be able to paint the stage in the viewport. The bitmap
  * is limited to 4096 pixels on each side, including for high-resolution export.
  * In browsers without this API and on Node.js the shape draws and hits nothing.
@@ -48,8 +51,9 @@ export class Html extends Shape<HtmlConfig> {
   constructor(config?: HtmlConfig) {
     super(config);
     this.on('elementChange.konva', this._syncElement);
-    this.on('interactiveChange.konva', () =>
-      this.source?.interactive(this.interactive())
+    this.on(
+      'interactiveChange.konva',
+      () => this.source && HtmlInput.set(this.source, this.interactive())
     );
     this.on('widthChange.konva heightChange.konva', () => this.source?.size());
   }
@@ -75,8 +79,9 @@ export class Html extends Shape<HtmlConfig> {
 
   /**
    * Wait for the next browser paint before exporting or caching a mounted
-   * element on a visible stage. Wait for fonts and images separately. Like other
-   * shapes a cached node or ancestor is a snapshot until you cache it again.
+   * element on a visible stage. The promise rejects if the element cannot
+   * be painted or is detached while waiting. Wait for fonts and images
+   * separately. A cached node or ancestor stays frozen until cached again.
    * @method
    * @name Konva.Html#ready
    * @returns {Promise<void>}
@@ -105,11 +110,7 @@ export class Html extends Shape<HtmlConfig> {
     if (!canvas) return;
     if (this.hasFill() || this.hasStroke()) this._hitFunc(context);
     context.drawImage(canvas, 0, 0, width, height);
-    if (
-      !this.interactive() &&
-      context.canvas === this.getLayer()?.getCanvas() &&
-      canvas.isConnected
-    )
+    if (!this.interactive() && context.canvas === this.getLayer()?.getCanvas())
       source.geometry();
   }
   _hitFunc(context: Context) {
@@ -127,7 +128,9 @@ export class Html extends Shape<HtmlConfig> {
     return this.attrs.height ?? this.source?.height ?? 0;
   }
   clone(obj?: any) {
-    return super.clone({ element: this.element()?.cloneNode(true), ...obj });
+    const element = this.element()?.cloneNode(true) as HTMLElement | undefined;
+    if (element) this.source?.restore(element);
+    return super.clone({ element, ...obj });
   }
   element: GetSet<HTMLElement | undefined, this>;
   interactive: GetSet<boolean, this>;

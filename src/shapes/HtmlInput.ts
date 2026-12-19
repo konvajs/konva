@@ -1,5 +1,8 @@
 import type { Stage } from '../Stage.ts';
 import type { HtmlCanvas } from './HtmlCanvas.ts';
+import type { Shape } from '../Shape.ts';
+import type { IRect } from '../types.ts';
+import { getHitShape, getHitRing } from '../Layer.ts';
 import { Util } from '../Util.ts';
 
 // Browser hit testing precedes the first event. A drawable's geometry alone
@@ -7,108 +10,219 @@ import { Util } from '../Util.ts';
 // isolated until the browser can ask Stage.getIntersection() directly
 // (WICG/html-in-canvas#148).
 export class HtmlInput {
-  sources = new Set<HtmlCanvas>();
+  private sources = new Set<HtmlCanvas>();
   private stage: Stage;
-  constructor(stage: Stage) {
+  private presses = new Set<string>();
+  private deferred = false;
+
+  private constructor(stage: Stage) {
     this.stage = stage;
   }
 
+  static set(source: HtmlCanvas, enabled: boolean) {
+    const { stage } = source;
+    if (enabled) {
+      const input = (stage._htmlInput ??= new HtmlInput(stage));
+      input.sources.add(source);
+      if (source.painted) input.update();
+    } else {
+      source.input('');
+      const input = stage._htmlInput;
+      if (input?.sources.delete(source) && !input.sources.size)
+        stage._htmlInput = undefined;
+    }
+  }
+
+  // Hover crosses both surfaces. A press belongs to the surface where it
+  // started, even if its release lands on the other one.
+  handles(evt: Event) {
+    const type = evt.type;
+    if (
+      type === 'mousemove' ||
+      type === 'pointermove' ||
+      type === 'lostpointercapture'
+    )
+      return false;
+    const native = !!(evt.target as Element)?.closest?.(
+      'canvas[content="drawable"]'
+    );
+    // Touch events keep their initial DOM target throughout the gesture.
+    if (type.startsWith('touch')) return native;
+    const key = Util._getEventType(type) + ':' + Util._getFirstPointerId(evt);
+    if (type === 'pointerdown' || type === 'mousedown') {
+      if (native) this.presses.add(key);
+      else this.presses.delete(key);
+    } else if (
+      type === 'pointerup' ||
+      type === 'mouseup' ||
+      type === 'pointercancel'
+    ) {
+      return this.presses.delete(key);
+    }
+    return native;
+  }
+
+  // All layers in a frame share one read of the final hit graph. Explicit
+  // draw() calls still change native targeting before returning.
+  defer() {
+    if (this.deferred) return;
+    this.deferred = true;
+    queueMicrotask(() => this.flush());
+  }
+  flush() {
+    if (!this.deferred) return;
+    this.deferred = false;
+    this.update();
+  }
+
   update() {
-    const regions = new Map<string, Region>();
-    let x = Infinity,
-      y = Infinity,
+    if (this.deferred) return;
+    const regions = new Map<Shape, Region>();
+    let left = Infinity,
+      top = Infinity,
       right = 0,
-      bottom = 0;
-    let firstLayer = Infinity;
+      bottom = 0,
+      area = 0,
+      firstLayer = Infinity;
     for (const source of this.sources) {
-      const { node, stage } = source;
-      const layer = node.getLayer();
-      if (
-        !layer ||
-        !source.painted ||
-        !node.isVisible() ||
-        !node.isListening() ||
-        node.isCached() ||
-        node._hasCachedAncestor() ||
-        !layer.shouldDrawHit()
-      ) {
+      const bounds = inputBounds(source);
+      if (!bounds) {
         source.input('');
         continue;
       }
-      const rect = node.getClientRect({ skipShadow: true, skipStroke: true });
-      const l = Math.max(0, Math.floor(rect.x)),
-        t = Math.max(0, Math.floor(rect.y));
-      const r = Math.min(
-        Math.ceil(rect.x + rect.width),
-        Math.floor(stage.width())
-      );
-      const b = Math.min(
-        Math.ceil(rect.y + rect.height),
-        Math.floor(stage.height())
-      );
-      if (r <= l || b <= t) {
-        source.input('');
-        continue;
-      }
-      x = Math.min(x, l);
-      y = Math.min(y, t);
-      right = Math.max(right, r);
-      bottom = Math.max(bottom, b);
-      firstLayer = Math.min(firstLayer, layer.index);
+      const { x, y, width, height } = bounds;
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x + width);
+      bottom = Math.max(bottom, y + height);
+      area += width * height;
+      firstLayer = Math.min(firstLayer, source.node.getLayer()!.index);
       source.geometry();
-      regions.set(node.colorKey, new Region(source));
+      regions.set(source.node, new Region(source, bounds));
     }
     if (!regions.size) return;
-    const stage = this.stage;
-    const width = right - x,
-      height = bottom - y;
-    // Read each layer once, only over the bounds of live controls. Paint
-    // over the lower hit colors just as Stage.getIntersection prefers the
-    // highest listening layer.
-    let pixels: Uint8ClampedArray | undefined;
-    for (let i = firstLayer; i < stage.children.length; i++) {
-      const layer = stage.children[i],
-        hit = layer.getHitCanvas();
-      if (
-        !layer.isVisible() ||
-        !layer.isListening() ||
-        !hit.width ||
-        !hit.height
-      )
-        continue;
-      const data = hit.getContext().getImageData(x, y, width, height).data;
-      if (!pixels) pixels = data;
-      else {
-        const dst = new Uint32Array(pixels.buffer),
-          src = new Uint32Array(data.buffer);
-        for (let j = 0; j < src.length; j++)
-          if (data[j * 4 + 3] >= 128) dst[j] = src[j];
-      }
-    }
-    if (pixels) {
-      const words = new Uint32Array(pixels.buffer);
-      const colors = new Map<number, Region | null>();
-      for (let row = y, k = 0; row < bottom; row++) {
-        const end = k + width;
-        while (k < end) {
-          const start = k,
-            color = words[k++];
-          while (k < end && words[k] === color) k++;
-          const i = 4 * start;
-          if (pixels[i + 3] < 128) continue;
-          let region = colors.get(color);
-          if (region === undefined) {
-            region =
-              regions.get(
-                Util.getHitColorKey(pixels[i], pixels[i + 1], pixels[i + 2])
-              ) ?? null;
-            colors.set(color, region);
-          }
-          region?.add(right - end + start, right - end + k, row);
-        }
-      }
+    const width = right - left,
+      height = bottom - top;
+    // A single read amortizes the browser call for nearby controls. Avoid
+    // reading an entire poster for small controls in opposite corners.
+    if (width * height > 4 * area) {
+      regions.forEach((region) =>
+        scan(
+          this.stage,
+          region.source.node.getLayer()!.index,
+          region.bounds,
+          new Map([[region.source.node, region]])
+        )
+      );
+    } else {
+      scan(this.stage, firstLayer, { x: left, y: top, width, height }, regions);
     }
     regions.forEach((region) => region.apply());
+  }
+}
+
+function inputBounds({ node, stage, painted }: HtmlCanvas) {
+  if (
+    !painted ||
+    !node.isVisible() ||
+    !node.isListening() ||
+    node.isCached() ||
+    node._hasCachedAncestor() ||
+    !node.getLayer()?.shouldDrawHit()
+  )
+    return;
+  const rect = node.getClientRect({ skipShadow: true, skipStroke: true });
+  const x = Math.max(0, Math.floor(rect.x)),
+    y = Math.max(0, Math.floor(rect.y));
+  const right = Math.min(
+    Math.ceil(rect.x + rect.width),
+    Math.floor(stage.width())
+  );
+  const bottom = Math.min(
+    Math.ceil(rect.y + rect.height),
+    Math.floor(stage.height())
+  );
+  if (right > x && bottom > y)
+    return { x, y, width: right - x, height: bottom - y };
+}
+
+// Scan every hit layer from front to back. Include a one-pixel border
+// so the ordinary edge search can run in memory on smoothed edges.
+function scan(
+  stage: Stage,
+  firstLayer: number,
+  { x, y, width, height }: IRect,
+  regions: Map<Shape, Region>
+) {
+  const stride = width + 2;
+  const layers = stage.children
+    .slice(firstLayer)
+    .reverse()
+    .filter(
+      (layer) =>
+        layer.isVisible() &&
+        layer.isListening() &&
+        layer.getHitCanvas().width &&
+        layer.getHitCanvas().height
+    )
+    .map((layer) => {
+      const pixels = layer
+        .getHitCanvas()
+        .getContext()
+        .getImageData(x - 1, y - 1, stride, height + 2).data;
+      return {
+        layer,
+        pixels,
+        words: new Uint32Array(pixels.buffer),
+        runEnd: 0,
+      };
+    });
+  const colors = new Map<number, Shape>();
+  for (let row = 0; row < height; row++) {
+    const rowStart = (row + 1) * stride + 1;
+    for (let start = 0; start < width;) {
+      const index = rowStart + start;
+      let end = width;
+      for (const hit of layers) {
+        const { layer, pixels, words } = hit;
+        const color = words[index];
+        // A long transparent run may span many shapes on lower layers.
+        if (index >= hit.runEnd) {
+          let next = index + 1;
+          while (next < rowStart + width && words[next] === color) next++;
+          hit.runEnd = next;
+        }
+        end = Math.min(end, hit.runEnd - rowStart);
+        if (!color) continue;
+        let shape = colors.get(color);
+        if (!shape) {
+          shape = getHitShape(pixels, 4 * index);
+          if (shape) colors.set(color, shape);
+          else {
+            // Neighbours can differ even for consecutive identical colors.
+            end = start + 1;
+            const ring = getHitRing(
+              pixels,
+              4 * index,
+              stride,
+              1,
+              pixels[4 * index + 3]
+            );
+            shape = ring.shape;
+            if (ring.max !== undefined) {
+              shape =
+                layer.getIntersection({ x: x + start, y: y + row }) ??
+                undefined;
+            }
+          }
+        }
+        if (shape) {
+          regions.get(shape)?.add(x + start, x + end, y + row);
+          break;
+        }
+      }
+      start = end;
+    }
   }
 }
 
@@ -120,7 +234,9 @@ class Region {
   private right = 0;
   private top = 0;
   private bottom = 0;
-  constructor(source: HtmlCanvas) {
+  readonly bounds: IRect;
+  constructor(source: HtmlCanvas, bounds: IRect) {
+    this.bounds = bounds;
     this.source = source;
   }
   add(left: number, right: number, y: number) {
@@ -134,18 +250,7 @@ class Region {
   }
   private flush() {
     if (this.left >= 0)
-      this.path +=
-        'M' +
-        this.left +
-        ' ' +
-        this.top +
-        'H' +
-        this.right +
-        'V' +
-        this.bottom +
-        'H' +
-        this.left +
-        'Z';
+      this.path += `M${this.left} ${this.top}H${this.right}V${this.bottom}H${this.left}Z`;
   }
   apply() {
     this.flush();

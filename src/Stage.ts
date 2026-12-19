@@ -505,12 +505,7 @@ export class Stage extends Container<Layer, StageConfig> {
       this.content.addEventListener(
         event,
         (evt) => {
-          // Keep native control gestures out of Konva's drag and click handlers.
-          if (
-            this._htmlInput &&
-            (evt.target as Element)?.closest?.('canvas[content="drawable"]')
-          )
-            return;
+          if (this._htmlInput?.handles(evt)) return;
           this._batchEvents(() => this[methodName](evt));
         },
         { passive: false }
@@ -1134,7 +1129,9 @@ export class Stage extends Container<Layer, StageConfig> {
   }
   // each layer draws itself, so the draw serves its pending batchDraw()
   draw() {
+    this._htmlInput?.defer();
     this.children.forEach((layer) => layer.draw());
+    this._htmlInput?.flush();
     return this;
   }
 

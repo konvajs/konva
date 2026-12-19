@@ -189,6 +189,27 @@
         display: flex;
         align-items: center;
       }
+      .note {
+        padding: 11px 18px 20px;
+        font-size: 17px;
+      }
+      .note [contenteditable] {
+        height: 105px;
+        overflow: auto;
+        font:
+          25px/1.2 Georgia,
+          serif;
+        margin-bottom: 14px;
+      }
+      .note label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .note:has(:checked) [contenteditable] {
+        text-decoration: line-through;
+        opacity: 0.5;
+      }
       .ticket {
         background: #f9e44c;
         padding: 22px;
@@ -322,6 +343,11 @@
           'Postcard',
           'Edit the title, change the sky or slide the sun. Drag the dark header to move the whole editor.',
           postcard,
+        ],
+        notes: [
+          'Notes',
+          'Edit either note or check it off. Drag its dotted header to bring it forward. Rotate the front note while the text stays editable.',
+          notes,
         ],
         ticket: [
           'Transformer',
@@ -602,6 +628,72 @@
         }
         root.oninput = update;
         update();
+      }
+
+      function notes(scene) {
+        const { layer, w, h, compact } = scene;
+        background(scene, '#293756');
+        layer.add(
+          new Konva.Shape({
+            listening: false,
+            sceneFunc(ctx) {
+              ctx.fillStyle = '#56647e';
+              for (let y = 12; y < h; y += 24)
+                for (let x = 12; x < w; x += 24) ctx.fillRect(x, y, 2, 2);
+            },
+          })
+        );
+        controls.innerHTML = `
+          <button id="swap">Swap order</button>
+          <label>Front angle <input type="range" id="angle" min="-35" max="35"></label>`;
+        const angle = $('#angle');
+        function note(title, message, fill, offset) {
+          const card = new Konva.Group({
+            draggable: true,
+            x: w / 2 + offset * (compact ? 28 : 136),
+            y: h / 2 + offset * (compact ? 89 : 31),
+            offsetX: 156,
+            offsetY: 111,
+            rotation: 8 * offset,
+          });
+          layer.add(card);
+          const header = new Konva.Rect({ width: 312, height: 46, fill });
+          card.add(header);
+          label(card, title, 19, 17, { fontSize: 14, fontStyle: 'bold' });
+          label(card, '••••••', 232, 15);
+          const body = html(
+            card,
+            'note',
+            `
+            <div contenteditable="plaintext-only" role="textbox" aria-label="${title}" aria-multiline="true">${message}</div>
+            <label><input type="checkbox"> Done</label>`,
+            { width: 312, y: 46, interactive: true }
+          );
+          body.element().style.background = fill;
+          header.on('mousedown touchstart', () => bringForward(card));
+          return card;
+        }
+        const left = note(
+          '01 / SOUND',
+          'Make a playlist for the opening night.',
+          '#fcdf83',
+          -1
+        );
+        const right = note(
+          '02 / LIGHT',
+          'Find a spot for the projector before sunset.',
+          '#b6e3fa',
+          1
+        );
+        let front;
+        function bringForward(card) {
+          front = card;
+          card.moveToTop();
+          angle.value = card.rotation();
+        }
+        bringForward(right);
+        $('#swap').onclick = () => bringForward(front === left ? right : left);
+        angle.oninput = () => front.rotation(Number(angle.value));
       }
 
       function ticket(scene) {
