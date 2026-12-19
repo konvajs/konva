@@ -490,6 +490,7 @@ export class Path extends Shape<PathConfig> {
     // start of the current subpath: where z draws back to
     let spx = 0;
     let spy = 0;
+    let previous: PathSegment | undefined;
 
     const number = /[-+]?(?:\d*\.\d+|\d+)(?:e[-+]?\d+)?/gi;
     for (let n = 1; n < commands.length; n++) {
@@ -536,8 +537,6 @@ export class Path extends Shape<PathConfig> {
         let points: number[] = [];
         const startX = cpx,
           startY = cpy;
-        // Move var from within the switch to up here (jshint)
-        let prevCmd, ctlPtx, ctlPty; // Ss, Tt
         let rx, ry, psi, fa, fs, x1, y1; // Aa
 
         // convert l, H, h, V, and v to L
@@ -614,34 +613,6 @@ export class Path extends Shape<PathConfig> {
             cmd = 'C';
             points.push(cpx, cpy);
             break;
-          case 'S':
-            ctlPtx = cpx;
-            ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
-            if (prevCmd?.command === 'C') {
-              ctlPtx = cpx + (cpx - prevCmd.points[2]);
-              ctlPty = cpy + (cpy - prevCmd.points[3]);
-            }
-            points.push(ctlPtx, ctlPty, p[pIndex++], p[pIndex++]);
-            cpx = p[pIndex++];
-            cpy = p[pIndex++];
-            cmd = 'C';
-            points.push(cpx, cpy);
-            break;
-          case 's':
-            ctlPtx = cpx;
-            ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
-            if (prevCmd?.command === 'C') {
-              ctlPtx = cpx + (cpx - prevCmd.points[2]);
-              ctlPty = cpy + (cpy - prevCmd.points[3]);
-            }
-            points.push(ctlPtx, ctlPty, cpx + p[pIndex++], cpy + p[pIndex++]);
-            cpx += p[pIndex++];
-            cpy += p[pIndex++];
-            cmd = 'C';
-            points.push(cpx, cpy);
-            break;
           case 'Q':
             points.push(p[pIndex++], p[pIndex++]);
             cpx = p[pIndex++];
@@ -655,32 +626,34 @@ export class Path extends Shape<PathConfig> {
             cmd = 'Q';
             points.push(cpx, cpy);
             break;
+          case 'S':
+          case 's':
           case 'T':
-            ctlPtx = cpx;
-            ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
-            if (prevCmd?.command === 'Q') {
-              ctlPtx = cpx + (cpx - prevCmd.points[0]);
-              ctlPty = cpy + (cpy - prevCmd.points[1]);
+          case 't': {
+            const cubic = c === 'S' || c === 's';
+            const relative = c === 's' || c === 't';
+            const x = relative ? cpx : 0;
+            const y = relative ? cpy : 0;
+            cmd = cubic ? 'C' : 'Q';
+
+            // Only a curve of the same kind has a control point to reflect.
+            if (previous?.command === cmd) {
+              const i = cubic ? 2 : 0;
+              points.push(
+                cpx + (cpx - previous.points[i]),
+                cpy + (cpy - previous.points[i + 1])
+              );
+            } else {
+              points.push(cpx, cpy);
             }
-            cpx = p[pIndex++];
-            cpy = p[pIndex++];
-            cmd = 'Q';
-            points.push(ctlPtx, ctlPty, cpx, cpy);
-            break;
-          case 't':
-            ctlPtx = cpx;
-            ctlPty = cpy;
-            prevCmd = ca[ca.length - 1];
-            if (prevCmd?.command === 'Q') {
-              ctlPtx = cpx + (cpx - prevCmd.points[0]);
-              ctlPty = cpy + (cpy - prevCmd.points[1]);
+            if (cubic) {
+              points.push(x + p[pIndex++], y + p[pIndex++]);
             }
-            cpx += p[pIndex++];
-            cpy += p[pIndex++];
-            cmd = 'Q';
-            points.push(ctlPtx, ctlPty, cpx, cpy);
+            cpx = x + p[pIndex++];
+            cpy = y + p[pIndex++];
+            points.push(cpx, cpy);
             break;
+          }
           case 'A':
           case 'a':
             // per SVG, the radii are used as absolute values
@@ -702,6 +675,8 @@ export class Path extends Shape<PathConfig> {
             // per SVG, an arc between coincident end points is omitted
             // and a zero radius makes it a straight line
             if (cpx === x1 && cpy === y1) {
+              // The arc still interrupts smooth curve reflection.
+              previous = undefined;
               continue;
             } else if (!rx || !ry) {
               cmd = 'L';
@@ -722,15 +697,13 @@ export class Path extends Shape<PathConfig> {
             break;
         }
 
-        ca.push({
+        previous = {
           command: cmd || c,
-          points: points,
-          start: {
-            x: startX,
-            y: startY,
-          },
+          points,
+          start: { x: startX, y: startY },
           pathLength: this.calcLength(startX, startY, cmd || c, points),
-        });
+        };
+        ca.push(previous);
       }
 
       if (c === 'z' || c === 'Z') {
@@ -742,6 +715,7 @@ export class Path extends Shape<PathConfig> {
           start: { x: cpx, y: cpy },
           pathLength: this.getLineLength(cpx, cpy, spx, spy),
         });
+        previous = undefined;
         cpx = spx;
         cpy = spy;
       }
