@@ -699,11 +699,11 @@ export const binomialCoefficients = [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1]];
 
 // Integrate the curve speed directly. Both orders use quadrature so a nearly
 // straight quadratic stays well-conditioned.
-function arcLength(t: number, speed: (u: number) => number) {
-  const z = t / 2;
+function arcLength(t: number, speed: (u: number) => number, start = 0) {
+  const z = (t - start) / 2;
   let sum = 0;
   for (let i = 0; i < tValues20.length; i++) {
-    sum += cValues20[i] * speed(z * tValues20[i] + z);
+    sum += cValues20[i] * speed(z * tValues20[i] + z + start);
   }
   return z * sum;
 }
@@ -725,12 +725,29 @@ export const getCubicArcLength = (xs: number[], ys: number[], t: number) =>
     return Math.sqrt(dx * dx + dy * dy);
   });
 
-export const getQuadraticArcLength = (xs: number[], ys: number[], t = 1) =>
-  arcLength(t, (u) => {
-    const dx = (1 - u) * (xs[1] - xs[0]) + u * (xs[2] - xs[1]);
-    const dy = (1 - u) * (ys[1] - ys[0]) + u * (ys[2] - ys[1]);
+export const getQuadraticArcLength = (xs: number[], ys: number[], t = 1) => {
+  const ax = xs[1] - xs[0];
+  const ay = ys[1] - ys[0];
+  const bx = xs[2] - xs[1];
+  const by = ys[2] - ys[1];
+  const speed = (u: number) => {
+    const dx = (1 - u) * ax + u * bx;
+    const dy = (1 - u) * ay + u * by;
     return 2 * Math.sqrt(dx * dx + dy * dy);
-  });
+  };
+
+  // When the tangents oppose each other, split at the minimum speed.
+  // A curve that doubles back has a sharp corner in its speed there.
+  if (ax * bx + ay * by < 0) {
+    const dx = ax - bx;
+    const dy = ay - by;
+    const turn = (ax * dx + ay * dy) / (dx * dx + dy * dy);
+    if (turn < t) {
+      return arcLength(turn, speed) + arcLength(t, speed, turn);
+    }
+  }
+  return arcLength(t, speed);
+};
 
 export const t2length = (
   length: number,
