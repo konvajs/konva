@@ -219,18 +219,19 @@ export const DD = {
         }
       }
 
-      if (elem.dragStatus === 'ready') {
-        DD._dragElements.delete(key);
-      } else {
-        // if a node is stopped manually we still need to reset events:
+      const pending = elem.dragStatus === 'ready';
+      // Releasing a pending drag is a click, but stopDrag() cancels that press.
+      if (!pending || elem === only) {
         stage._cancelClick(elem.pointerId, elem.pointerEventType);
-        elem.dragStatus = 'stopped';
-
-        // a node that has not moved needs no redraw
-        const drawNode = node.getLayer() || stage;
-        if (drawNode && drawNodes.indexOf(drawNode) === -1) {
-          drawNodes.push(drawNode);
-        }
+      }
+      if (pending) {
+        DD._dragElements.delete(key);
+        return;
+      }
+      elem.dragStatus = 'stopped';
+      const drawNode = node.getLayer() || stage;
+      if (drawNodes.indexOf(drawNode) === -1) {
+        drawNodes.push(drawNode);
       }
     });
     // draw in a sync way
