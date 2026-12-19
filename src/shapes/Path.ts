@@ -237,10 +237,9 @@ export class Path extends Shape<PathConfig> {
     dataArray: PathSegment[],
     cursor?: { index: number; offset: number }
   ) {
-    let points: number[],
-      i = cursor?.index ?? 0,
-      offset = cursor?.offset ?? 0,
-      ii = dataArray.length;
+    let i = cursor?.index ?? 0;
+    let offset = cursor?.offset ?? 0;
+    const ii = dataArray.length;
 
     if (!ii) {
       return null;
@@ -269,39 +268,29 @@ export class Path extends Shape<PathConfig> {
       length = dataArray[i].pathLength;
     }
 
-    if (length <= 0) {
-      const cmd = dataArray[i].command;
-      if (cmd === 'M') {
-        points = dataArray[i].points.slice(0, 2);
-        return {
-          x: points[0],
-          y: points[1],
-        };
-      } else {
-        return {
-          x: dataArray[i].start.x,
-          y: dataArray[i].start.y,
-        };
-      }
-    }
-
     const cp = dataArray[i];
     const p = cp.points;
+    const { x, y } = cp.start;
+    if (length <= 0) {
+      return cp.command === 'M' ? { x: p[0], y: p[1] } : { x, y };
+    }
+
     switch (cp.command) {
       case 'L':
-      case 'z':
-        return Path.getPointOnLine(length, cp.start.x, cp.start.y, p[0], p[1]);
-      case 'C':
+      case 'z': {
+        const t = length / cp.pathLength;
+        return { x: x + t * (p[0] - x), y: y + t * (p[1] - y) };
+      }
+      case 'C': {
+        const xs = [x, p[0], p[2], p[4]];
+        const ys = [y, p[1], p[3], p[5]];
+        const t = t2length(length, cp.pathLength, (u) =>
+          getCubicArcLength(xs, ys, u)
+        );
         return Path.getPointOnCubicBezier(
-          t2length(length, cp.pathLength, (i) => {
-            return getCubicArcLength(
-              [cp.start.x, p[0], p[2], p[4]],
-              [cp.start.y, p[1], p[3], p[5]],
-              i
-            );
-          }),
-          cp.start.x,
-          cp.start.y,
+          t,
+          x,
+          y,
           p[0],
           p[1],
           p[2],
@@ -309,22 +298,15 @@ export class Path extends Shape<PathConfig> {
           p[4],
           p[5]
         );
-      case 'Q':
-        return Path.getPointOnQuadraticBezier(
-          t2length(length, cp.pathLength, (i) => {
-            return getQuadraticArcLength(
-              [cp.start.x, p[0], p[2]],
-              [cp.start.y, p[1], p[3]],
-              i
-            );
-          }),
-          cp.start.x,
-          cp.start.y,
-          p[0],
-          p[1],
-          p[2],
-          p[3]
+      }
+      case 'Q': {
+        const xs = [x, p[0], p[2]];
+        const ys = [y, p[1], p[3]];
+        const t = t2length(length, cp.pathLength, (u) =>
+          getQuadraticArcLength(xs, ys, u)
         );
+        return Path.getPointOnQuadraticBezier(t, x, y, p[0], p[1], p[2], p[3]);
+      }
       case 'A':
         return Path.getPointOnEllipticalArc(
           p[0],

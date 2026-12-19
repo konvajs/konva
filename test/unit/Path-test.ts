@@ -606,22 +606,36 @@ describe('Path', function () {
   });
 
   // ======================================================
-  it('getPointAtLength keeps positive distances below 0.01', function () {
+  it('getPointAtLength keeps short distances within each segment', function () {
     const path = new Konva.Path({ data: 'M0 0 L0.006 0' });
-    assertAlmostDeepEqual(
-      path.getPointAtLength(0.003),
-      { x: 0.003, y: 0 },
-      1e-8
-    );
-    assertAlmostDeepEqual(path.getPointAtLength(1), { x: 0.006, y: 0 }, 1e-8);
+    assert.deepEqual(path.getPointAtLength(0.003), { x: 0.003, y: 0 });
+    assert.deepEqual(path.getPointAtLength(1), { x: 0.006, y: 0 });
 
-    const turn = new Konva.Path({ data: 'M0 0 H1 V2' });
-    assertAlmostDeepEqual(
-      turn.getPointAtLength(1.005),
-      { x: 1, y: 0.005 },
-      1e-8
-    );
-    assert.deepEqual(turn.getPointAtLength(-1), { x: 0, y: 0 });
+    path.data('M0 0 H1 V2');
+    const point = path.getPointAtLength(1.005)!;
+    assert.equal(point.x, 1);
+    assert.closeTo(point.y, 0.005, 1e-12);
+    assert.deepEqual(path.getPointAtLength(-1), { x: 0, y: 0 });
+
+    path.data('M0 0 L6e-12 8e-12');
+    const middle = path.getPointAtLength(5e-12)!;
+    assert.closeTo(middle.x, 3e-12, 1e-20);
+    assert.closeTo(middle.y, 4e-12, 1e-20);
+  });
+
+  for (const curve of ['Q100 0 100 0', 'C100 0 100 0 100 0']) {
+    it('measures distance along ' + curve + ' even near the ends', function () {
+      // These curves run along the x axis at varying speed, stopping at x = 100.
+      const path = new Konva.Path({ data: 'M0 0 ' + curve });
+      for (const distance of [0.005, 25, 99.995]) {
+        assert.closeTo(path.getPointAtLength(distance)!.x, distance, 1e-7);
+      }
+    });
+  }
+
+  it('keeps a small distance on a long curve starting at rest', function () {
+    const path = new Konva.Path({ data: 'M0 0 C0 0 0 0 1e12 0' });
+    assert.closeTo(path.getPointAtLength(0.005)!.x, 0.005, 1e-9);
   });
 
   it('getPointAtLength returns a valid point past the end of a closed path', function () {
@@ -1245,251 +1259,45 @@ describe('Path', function () {
 
   // ======================================================
 
-  it('get point at path', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    stage.add(layer);
-    const data =
-      'M 300,10 L 250,100 A 100 40 30 1 0 150 150 C 160,100, 290,100, 300,150';
-    var path = new Konva.Path({
-      stroke: 'red',
-      strokeWidth: 3,
-      data,
-    });
-    layer.add(path);
-    if (isBrowser) {
-      const SVGPath = document.createElementNS(
-        'http://www.w3.org/2000/svg',
-        'path'
-      ) as SVGPathElement;
-      SVGPath.setAttribute('d', data);
-      for (var i = 0; i < path.getLength(); i += 1) {
-        var p = path.getPointAtLength(i)!;
-        var circle = new Konva.Circle({
-          x: p.x,
-          y: p.y,
-          radius: 0.1,
-          fill: 'black',
-          stroke: 'black',
-        });
-        layer.add(circle);
-        const position = SVGPath.getPointAtLength(i);
-        assert(
-          Math.abs(p.x / position.x) >= 0.8,
-          'error should be smaller than 10%'
+  if (isBrowser) {
+    for (const [name, data] of [
+      [
+        'a line, ellipse and cubic',
+        'M 300,10 L 250,100 A 100 40 30 1 0 150 150 C 160,100, 290,100, 300,150',
+      ],
+      ['a nearly vertical line', 'M 614.96002,7.5147864 611.20262,429.59529'],
+      [
+        'a closed path with fractional coordinates',
+        'M419.0000314094981 342.88624187900973 L419.00003140949804 577.0038889378335 L465.014001082264 577.0038889378336 Z',
+      ],
+      [
+        'multiple Bézier subpaths',
+        'M100,250 q150,-150 300,0 M 117.12814070351759 108.66938206658291 C 79.18719346733668 277.73956799623113 75.85761180904522 379.96743797110554 82.84673366834171 395.7761659861809 S 148.83130025125627 280.47708118718595 177.12060301507537 244.36661824748745 S 326.1725898241206 61.02036887562815 325.67336683417085 85.815110709799 S 174.998726758794 435.7304316896985 172.8354271356784 457.1970202575377 S 273.65633103015074 310.01551271984926 307.1042713567839 270.07767352386935 S 466.09929459798997 92.08432302135678 459.9422110552764 114.3829499057789 S 266.23512060301505 435.5226006595478 254.2537688442211 461.4821961369347 S 328.1430565326633 368.1639210113065 357.09798994974875 337.2120956344221 S 486.31961118090453 207.61623570979899 502.79396984924625 195.8012916143216 S 511.48859170854274 200.85065719221106 498.50879396984925 235.79626648869348 S 379.73086055276383 489.4401119660804 391.37939698492465 495.76360317211055 S 573.2022663316583 313.03941849874377 598.4962311557789 290.0751609610553 S 608.3285672110553 288.6610529208543 608.4949748743719 298.64551271984925 S 604.9168530150754 352.64801334799 599.9246231155779 375.778678548995 S 540.6820665829146 508.5077162374372 565.643216080402 497.19199513190955 S 690.3761155778894 408.77881799623117 814.1834170854271 278.6480252826633',
+      ],
+    ]) {
+      it('matches SVG distances on ' + name, function () {
+        const path = new Konva.Path({ data });
+        const svg = document.createElementNS(
+          'http://www.w3.org/2000/svg',
+          'path'
         );
-        assert(
-          Math.abs(p.y / position.y) >= 0.8,
-          'error should be smaller than 10%'
-        );
-      }
-    } else {
-      var points: { x: number; y: number }[] = [];
-      for (var i = 0; i < path.getLength(); i += 20) {
-        var p = path.getPointAtLength(i)!;
-        points.push(p);
-        var circle = new Konva.Circle({
-          x: p.x,
-          y: p.y,
-          radius: 2,
-          fill: 'black',
-          stroke: 'black',
-        });
-        layer.add(circle);
-      }
-
-      // the arc is walked by distance, so these match native SVG
-      // getPointAtLength, which the browser branch above checks directly
-      const expected = [
-        { x: 300, y: 10 },
-        { x: 290.28714137642737, y: 27.483145522430753 },
-        { x: 280.57428275285474, y: 44.96629104486151 },
-        { x: 270.86142412928206, y: 62.44943656729226 },
-        { x: 261.1485655057094, y: 79.93258208972301 },
-        { x: 251.4357068821368, y: 97.41572761215377 },
-        { x: 235.92510028718505, y: 90.39315756211901 },
-        { x: 218.7356077357843, y: 80.17586133490904 },
-        { x: 200.90122910118424, y: 71.13120405276122 },
-        { x: 182.47148363895423, y: 63.374309080503465 },
-        { x: 163.47286441692802, y: 57.14423637813226 },
-        { x: 143.93693807279504, y: 52.914995189759 },
-        { x: 124.00607218925613, y: 51.717632909475824 },
-        { x: 104.68315458530958, y: 56.25995033736416 },
-        { x: 93.10115374372668, y: 71.62139821767187 },
-        { x: 96.32573001019375, y: 91.10066740832622 },
-        { x: 106.3743976167464, y: 108.34418826232 },
-        { x: 119.30155219423301, y: 123.58560006535754 },
-        { x: 133.86676150999602, y: 137.2789466311765 },
-        { x: 149.5554638745445, y: 149.6759893551617 },
-        { x: 159.20708002085954, y: 133.28578227257506 },
-        { x: 175.70922506338712, y: 122.12331879451634 },
-        { x: 194.54023110281042, y: 115.8217874339532 },
-        { x: 214.49689229486708, y: 112.87738914026212 },
-        { x: 234.43408471752633, y: 112.8041356036109 },
-        { x: 254.39369753988512, y: 115.58176060030763 },
-        { x: 273.2842746667945, y: 121.66513987378802 },
-        { x: 290.0188216211262, y: 132.5215511283174 },
-        { x: 299.89574070737524, y: 149.50043318120947 },
-      ];
-
-      // compared with a tolerance: the last digits of these coordinates
-      // differ between platforms, and the geometry does not.
-      assert.equal(points.length, expected.length);
-      points.forEach((point, index) =>
-        assertAlmostDeepEqual(point, expected[index], 0.000001)
-      );
+        svg.setAttribute('d', data);
+        const length = svg.getTotalLength();
+        // Arc and curve length approximations accumulate across segments.
+        assert.closeTo(path.getLength(), length, 0.1);
+        for (let d = 0.001; d < length; d += 10) {
+          const actual = path.getPointAtLength(d)!;
+          const expected = svg.getPointAtLength(d);
+          assert.isBelow(
+            Math.hypot(actual.x - expected.x, actual.y - expected.y),
+            0.1,
+            'distance ' + d
+          );
+        }
+        path.destroy();
+      });
     }
-  });
-
-  it('get point at vertical path', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    const data = 'M 614.96002,7.5147864 611.20262,429.59529';
-    var path = new Konva.Path({
-      stroke: 'red',
-      strokeWidth: 3,
-      data,
-      x: -600,
-    });
-    layer.add(path);
-    if (isBrowser) {
-      const SVGPath = document.createElementNS(
-        'http://www.w3.org/2000/svg',
-        'path'
-      ) as SVGPathElement;
-      SVGPath.setAttribute('d', data);
-      for (var i = 0.001; i < path.getLength(); i += 1) {
-        var p = path.getPointAtLength(i)!;
-        var circle = new Konva.Circle({
-          x: p.x + path.x(),
-          y: p.y + path.y(),
-          radius: 2,
-          fill: 'black',
-          stroke: 'black',
-        });
-        layer.add(circle);
-        const position = SVGPath.getPointAtLength(i);
-        assert(Math.abs(p.x - position.x) <= 1);
-        assert(Math.abs(p.y - position.y) <= 1);
-      }
-    }
-    stage.add(layer);
-  });
-
-  it('get point at path with float attrs', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    stage.add(layer);
-
-    const data =
-      'M419.0000314094981 342.88624187900973 L419.00003140949804 577.0038889378335 L465.014001082264 577.0038889378336 Z';
-    var path = new Konva.Path({
-      stroke: 'red',
-      strokeWidth: 3,
-      data,
-    });
-    layer.add(path);
-    if (isBrowser) {
-      const SVGPath = document.createElementNS(
-        'http://www.w3.org/2000/svg',
-        'path'
-      ) as SVGPathElement;
-      SVGPath.setAttribute('d', data);
-      for (var i = 0; i < path.getLength(); i += 1) {
-        var p = path.getPointAtLength(i)!;
-        var circle = new Konva.Circle({
-          x: p.x,
-          y: p.y,
-          radius: 2,
-          fill: 'black',
-          stroke: 'black',
-        });
-        layer.add(circle);
-        const position = SVGPath.getPointAtLength(i);
-        assert(
-          Math.abs(p.x - position.x) <= 1,
-          'error for x should be smaller than 10% for i = ' + i
-        );
-        assert(
-          Math.abs(p.y - position.y) <= 1,
-          'error for y should be smaller than 10% for i = ' + i
-        );
-      }
-    }
-  });
-
-  it('get point at path - bezier', function () {
-    var stage = addStage();
-    var layer = new Konva.Layer();
-    const data =
-      'M100,250 q150,-150 300,0 M 117.12814070351759 108.66938206658291 C 79.18719346733668 277.73956799623113 75.85761180904522 379.96743797110554 82.84673366834171 395.7761659861809 S 148.83130025125627 280.47708118718595 177.12060301507537 244.36661824748745 S 326.1725898241206 61.02036887562815 325.67336683417085 85.815110709799 S 174.998726758794 435.7304316896985 172.8354271356784 457.1970202575377 S 273.65633103015074 310.01551271984926 307.1042713567839 270.07767352386935 S 466.09929459798997 92.08432302135678 459.9422110552764 114.3829499057789 S 266.23512060301505 435.5226006595478 254.2537688442211 461.4821961369347 S 328.1430565326633 368.1639210113065 357.09798994974875 337.2120956344221 S 486.31961118090453 207.61623570979899 502.79396984924625 195.8012916143216 S 511.48859170854274 200.85065719221106 498.50879396984925 235.79626648869348 S 379.73086055276383 489.4401119660804 391.37939698492465 495.76360317211055 S 573.2022663316583 313.03941849874377 598.4962311557789 290.0751609610553 S 608.3285672110553 288.6610529208543 608.4949748743719 298.64551271984925 S 604.9168530150754 352.64801334799 599.9246231155779 375.778678548995 S 540.6820665829146 508.5077162374372 565.643216080402 497.19199513190955 S 690.3761155778894 408.77881799623117 814.1834170854271 278.6480252826633';
-    var path = new Konva.Path({
-      stroke: 'red',
-      strokeWidth: 3,
-      data,
-    });
-    layer.add(path);
-    if (isBrowser) {
-      const SVGPath = document.createElementNS(
-        'http://www.w3.org/2000/svg',
-        'path'
-      ) as SVGPathElement;
-      SVGPath.setAttribute('d', data);
-      for (var i = 0; i < path.getLength(); i += 10) {
-        var p = path.getPointAtLength(i)!;
-        var circle = new Konva.Circle({
-          x: p.x,
-          y: p.y,
-          radius: 2,
-          fill: 'black',
-          stroke: 'black',
-        });
-        layer.add(circle);
-        const position = SVGPath.getPointAtLength(i);
-        assert(
-          Math.abs(p.x / position.x) >= 0.8,
-          'error should be smaller than 10%'
-        );
-        assert(
-          Math.abs(p.y / position.y) >= 0.8,
-          'error should be smaller than 10%'
-        );
-      }
-    } else {
-      var points: { x: number; y: number }[] = [];
-      for (var i = 0; i < path.getLength(); i += 500) {
-        var p = path.getPointAtLength(i)!;
-        points.push(p);
-        var circle = new Konva.Circle({
-          x: p.x,
-          y: p.y,
-          radius: 2,
-          fill: 'black',
-          stroke: 'black',
-        });
-        layer.add(circle);
-      }
-
-      const expected = [
-        { x: 100, y: 250 },
-        { x: 88.81046942782547, y: 261.9261696948044 },
-        { x: 296.43785000464806, y: 105.03863655128791 },
-        { x: 207.8940154719443, y: 414.51579926777714 },
-        { x: 410.1260983224354, y: 202.53685229970446 },
-        { x: 377.44353207496624, y: 316.156567955128 },
-        { x: 391.99447172783215, y: 484.6253299038601 },
-        { x: 570.9713505795695, y: 450.9214513173592 },
-      ];
-
-      // compared with a tolerance: the last digits of these coordinates
-      // differ between platforms, and the geometry does not.
-      assert.equal(points.length, expected.length);
-      points.forEach((point, index) =>
-        assertAlmostDeepEqual(point, expected[index], 0.000001)
-      );
-    }
-    stage.add(layer);
-  });
+  }
 
   // ======================================================
   it('Borneo Map (has scientific notation: -10e-4)', function () {
@@ -1673,14 +1481,20 @@ describe('Path', function () {
     });
   });
 
-  it('cubic lengths and halfway points match analytic curves', function () {
-    for (const data of [
-      'M0 0 C0 100 100 100 100 0',
-      'M100 0 C100 100 0 100 0 0',
-    ]) {
+  it('cubic lengths and points match analytic curves', function () {
+    for (const [data, quarterX] of [
+      ['M0 0 C0 100 100 100 100 0', 15.625],
+      ['M100 0 C100 100 0 100 0 0', 84.375],
+    ] as const) {
       const path = new Konva.Path({ data });
       assert.closeTo(path.getLength(), 200, 1e-9);
-      assertAlmostDeepEqual(path.getPointAtLength(100), { x: 50, y: 75 });
+      const halfway = path.getPointAtLength(100)!;
+      assert.closeTo(halfway.x, 50, 1e-6);
+      assert.closeTo(halfway.y, 75, 1e-6);
+      // At t = 1/4 the arc length is 59.375.
+      const point = path.getPointAtLength(59.375)!;
+      assert.closeTo(point.x, quarterX, 1e-6);
+      assert.closeTo(point.y, 56.25, 1e-6);
       path.destroy();
     }
     const point = new Konva.Path({ data: 'M10 20 C10 20 10 20 10 20' });
