@@ -95,3 +95,11 @@ equal(
   '128,64,32,255',
   'napi-backend draws'
 );
+
+const { default: full } = await import('konva');
+equal(full.Html, undefined, 'Html is opt-in even in the full bundle');
+const { Html } = await import('konva/lib/shapes/Html');
+const html = new full.Html();
+equal(html instanceof Html, true, 'the default import can now create Html');
+equal(Konva.Html, Html, 'the shape registers on Core');
+html.destroy();

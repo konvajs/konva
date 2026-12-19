@@ -1,7 +1,7 @@
 import type { Stage } from '../Stage.ts';
 import { SceneCanvas } from '../Canvas.ts';
 import type { SceneContext } from '../Context.ts';
-import type { Html } from './Html.ts';
+import type { Shape } from '../Shape.ts';
 import { HtmlInput } from './HtmlInput.ts';
 import { Util } from '../Util.ts';
 
@@ -35,7 +35,7 @@ export class HtmlCanvas {
   readonly canvas: DrawableCanvas;
   private scene: SceneCanvas;
   private background?: string | CanvasGradient | CanvasPattern;
-  readonly node: Html;
+  readonly node: Shape;
   private style = new Map<string, [value: string, priority: string]>();
   private drawable: string | null;
   private dirty = true;
@@ -43,7 +43,7 @@ export class HtmlCanvas {
   height = 0;
   private pending = new Set<() => void>();
 
-  static create(node: Html, stage: Stage, element: HTMLElement) {
+  static create(node: Shape, stage: Stage, element: HTMLElement) {
     const scene =
       stage.content && new SceneCanvas({ pixelRatio: 1, width: 1, height: 1 });
     const canvas = scene?._canvas as DrawableCanvas;
@@ -73,7 +73,7 @@ export class HtmlCanvas {
     return copy;
   }
   private constructor(
-    node: Html,
+    node: Shape,
     stage: Stage,
     element: HTMLElement,
     scene: SceneCanvas
@@ -92,13 +92,12 @@ export class HtmlCanvas {
   }
 
   mount() {
-    const { element, canvas, stage, node } = this;
+    const { element, canvas, stage } = this;
     element.setAttribute('drawable', '');
     this.size();
     canvas.appendChild(element);
     canvas.addEventListener('paint', this.paint);
     stage.content.appendChild(canvas);
-    HtmlInput.set(this, node.interactive());
   }
 
   size() {

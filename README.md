@@ -126,6 +126,22 @@ var shape = new Konva.Rect();
 import { Blur } from 'konva/lib/filters/Blur';
 ```
 
+#### Experimental HTML shape
+
+In browsers with [HTML-in-Canvas](https://developer.chrome.com/docs/web-platform/html-in-canvas), import the shape explicitly to register it on either the default Konva import or Core.
+
+```js
+import Konva from 'konva';
+import 'konva/lib/shapes/Html';
+
+const element = document.createElement('button');
+element.textContent = 'Save';
+const button = new Konva.Html({ element, interactive: true });
+layer.add(button);
+```
+
+The default bundle omits this shape. Use `interactive: true` for native input and `await button.ready()` before exporting from a visible stage.
+
 ### 4 NodeJS env
 
 In order to run `konva` in nodejs environment you also need to install `canvas`, `skia-canvas` or `@napi-rs/canvas` package manually for rendering backend.
@@ -190,6 +206,7 @@ Konva uses Mocha for testing.
 
 - If you need run test only one time run `npm run test`.
 - While developing it is easy to use `npm start`. Just run it and go to [http://localhost:1234/unit-tests.html](http://localhost:1234/unit-tests.html). The watcher will rebuild the bundle on any change.
+- With the same server running, open the [HTML shape demos](http://localhost:1234/html.html) in a supported browser.
 
 Konva is covered with hundreds of tests and well over a thousand assertions.
 For each feature or bug fix, write a failing test first, implement the behavior, then verify that the test passes (test-driven development).

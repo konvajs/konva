@@ -333,8 +333,10 @@
         <div id="controls"></div>
       </footer>
     </main>
-    <script src="../konva.js"></script>
-    <script>
+    <script type="module">
+      import Konva from '../src/index.ts';
+      import '../src/shapes/Html.ts';
+
       const $ = (selector) => document.querySelector(selector);
       const container = $('#container');
       const controls = $('#controls');
@@ -382,11 +384,7 @@
       }
 
       let current;
-      if (!window.Konva?.Html?.prototype.ready) {
-        notice(
-          'Build this checkout with npm run build, then reopen test/html.html to load Konva.Html.'
-        );
-      } else if (
+      if (
         !('requestPaint' in HTMLCanvasElement.prototype) ||
         !('updateElementGeometry' in HTMLCanvasElement.prototype) ||
         !('drawElementImage' in CanvasRenderingContext2D.prototype)

@@ -1,6 +1,7 @@
 import { assert } from 'chai';
 
 import { addStage, Konva, isNode, isBrowser, nextFrame } from './test-utils.ts';
+import '../../src/shapes/Html.ts';
 import type { Layer } from '../../src/Layer.ts';
 
 // Konva.Html needs the HTML-in-Canvas API, Chrome 157+. Without it only the

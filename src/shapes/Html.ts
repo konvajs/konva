@@ -8,6 +8,24 @@ import type { GetSet } from '../types.ts';
 import type { Context } from '../Context.ts';
 import { HtmlInput } from './HtmlInput.ts';
 import { HtmlCanvas } from './HtmlCanvas.ts';
+import type {} from '../_FullInternals.ts';
+
+declare module '../_CoreInternals.ts' {
+  interface KonvaExtensions {
+    Html: typeof Html;
+  }
+  namespace Konva {
+    type Html = import('./Html.ts').Html;
+    type HtmlConfig = import('./Html.ts').HtmlConfig;
+  }
+}
+
+declare module '../_FullInternals.ts' {
+  namespace Konva {
+    type Html = import('./Html.ts').Html;
+    type HtmlConfig = import('./Html.ts').HtmlConfig;
+  }
+}
 
 export interface HtmlConfig extends ShapeConfig {
   element?: HTMLElement;
@@ -39,6 +57,9 @@ export interface HtmlConfig extends ShapeConfig {
  * @@shapeParams
  * @@nodeParams
  * @example
+ * import Konva from 'konva';
+ * import 'konva/lib/shapes/Html';
+ *
  * const element = document.createElement('div');
  * element.innerHTML = 'Hello <b>world</b>';
  * const html = new Konva.Html({ width: 200, element });
@@ -99,8 +120,8 @@ export class Html extends Shape<HtmlConfig> {
           node.mounted?.mount();
         } else {
           node.mounted.size();
-          HtmlInput.set(node.mounted, node.interactive());
         }
+        if (node.mounted) HtmlInput.set(node.mounted, node.interactive());
       }
     });
   }
