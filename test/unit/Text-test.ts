@@ -2338,6 +2338,26 @@ describe('Text', function () {
     assert.equal(getDummyContext().fontKerning, 'auto');
   });
 
+  it('updates text layout when charRenderFunc is set or cleared', function () {
+    const config = { text: 'AVATAR WAVE', fontSize: 48 };
+    const charRenderFunc = () => {};
+    const perChar = new Konva.Text({ ...config, charRenderFunc });
+    const text = new Konva.Text(config);
+    const originalWidth = text.width();
+    try {
+      text.charRenderFunc(charRenderFunc);
+      assert.equal(text.width(), perChar.width());
+      assert.equal(getDummyContext().fontKerning, 'none');
+
+      text.charRenderFunc(null);
+      assert.equal(text.width(), originalWidth);
+      assert.equal(getDummyContext().fontKerning, 'auto');
+    } finally {
+      text.destroy();
+      perChar.destroy();
+    }
+  });
+
   it('wrapping measures a bounded amount of text per line', function () {
     var text = new Konva.Text({
       text: 'lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(

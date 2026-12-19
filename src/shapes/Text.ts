@@ -122,6 +122,7 @@ const AUTO = 'auto',
     'wrap',
     'ellipsis',
     'letterSpacing',
+    'charRenderFunc',
   ];
 
 // Safari on macOS renders text shadow even when globalAlpha is 0.
