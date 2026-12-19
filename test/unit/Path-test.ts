@@ -2087,27 +2087,23 @@ describe('Path', function () {
     );
   });
 
-  it('a smooth curve after an omitted arc does not reflect the curve before the arc', function () {
-    // the omitted arc is still the previous command, which is not a C or a Q,
-    // so the first control point of S and T is the current point
-    [
-      'M20 20 C40 0 60 0 80 20 A10 10 0 0 1 80 20 S120 60 140 20',
-      'M20 20 c20 -20 40 -20 60 0 a10 10 0 0 1 0 0 s40 40 60 0',
-    ].forEach((data) => {
-      var segments = Konva.Path.parsePathData(data);
-      assert.equal(segments.length, 3, data);
-      assert.equal(segments[2].command, 'C', data);
-      assert.deepEqual(segments[2].points, [80, 20, 120, 60, 140, 20], data);
-    });
-    [
-      'M20 20 Q50 0 80 20 A10 10 0 0 1 80 20 T140 20',
-      'M20 20 q30 -20 60 0 a10 10 0 0 1 0 0 t60 0',
-    ].forEach((data) => {
-      var segments = Konva.Path.parsePathData(data);
-      assert.equal(segments.length, 3, data);
-      assert.equal(segments[2].command, 'Q', data);
-      assert.deepEqual(segments[2].points, [80, 20, 140, 20], data);
-    });
+  it('an omitted arc breaks control point reflection for the next smooth curve', function () {
+    const cubic = Konva.Path.parsePathData(
+      'M20 20 C40 0 60 0 80 20 A10 10 0 0 1 80 20 S120 60 140 20 s40 40 60 0'
+    );
+    assert.deepEqual(cubic[2].points, [80, 20, 120, 60, 140, 20]);
+    assert.deepEqual(cubic[3].points, [160, -20, 180, 60, 200, 20]);
+
+    const quadratic = Konva.Path.parsePathData(
+      'M20 20 q30 -20 60 0 a10 10 0 0 1 0 0 t60 0 T200 50'
+    );
+    assert.deepEqual(quadratic[2].points, [80, 20, 140, 20]);
+    assert.deepEqual(quadratic[3].points, [200, 20, 200, 50]);
+  });
+
+  it('a smooth curve after close starts at the subpath origin', function () {
+    const path = Konva.Path.parsePathData('M10 20 Q20 0 30 20 Z T50 20');
+    assert.deepEqual(path[3].points, [10, 20, 50, 20]);
   });
 
   it('getPointAtLength past the end of a path ending with an arc returns the end point', function () {
