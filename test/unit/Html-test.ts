@@ -1,20 +1,15 @@
 import { assert } from 'chai';
 
-import {
-  addStage,
-  Konva,
-  isNode,
-  isBrowser,
-  simulateMouseMove,
-  countCalls,
-  nextFrames,
-} from './test-utils.ts';
+import { addStage, Konva, isNode, isBrowser, nextFrame } from './test-utils.ts';
 import type { Layer } from '../../src/Layer.ts';
 
 // Konva.Html needs the HTML-in-Canvas API, Chrome 157+. Without it only the
 // first test runs. `npm run test:browser` uses the Chrome of .puppeteerrc.cjs.
 const supported =
-  isBrowser && 'updateElementGeometry' in document.createElement('canvas');
+  isBrowser &&
+  'drawElementImage' in CanvasRenderingContext2D.prototype &&
+  'requestPaint' in HTMLCanvasElement.prototype &&
+  'updateElementGeometry' in HTMLCanvasElement.prototype;
 
 // a block of the given color, 50px high
 function makeElement(color: string, html = '') {
@@ -32,8 +27,11 @@ function addVisibleStage() {
   return stage;
 }
 
-// the browser hands out the picture of an element within some frames
-const nextPaint = () => nextFrames(5);
+// A paint makes the source available to export. The layer redraw follows.
+async function nextPaint(node: Konva.Html) {
+  await node.ready();
+  await nextFrame();
+}
 
 // the color of the layer at a stage position, as 'r,g,b,a'
 function pixel(layer: Layer, x: number, y: number) {
@@ -47,7 +45,7 @@ const RED = '255,0,0,255';
 const EMPTY = '0,0,0,0';
 
 describe('Html', function () {
-  it('draws nothing without the HTML-in-Canvas API', function () {
+  it('does not paint or intercept hits without the HTML-in-Canvas API', async function () {
     if (supported) {
       return this.skip();
     }
@@ -57,17 +55,25 @@ describe('Html', function () {
     const element = isNode
       ? ({ style: {} } as HTMLElement)
       : makeElement('red');
-    const html = new Konva.Html({ x: 10, y: 10, width: 100, element });
+    const behind = new Konva.Rect({ width: 100, height: 100, fill: 'red' });
+    layer.add(behind);
+    const html = new Konva.Html({
+      x: 10,
+      y: 10,
+      width: 100,
+      height: 50,
+      element,
+    });
     layer.add(html);
 
     layer.draw();
     stage.toCanvas();
     layer.draw();
 
-    assert.equal(pixel(layer, 20, 20), EMPTY);
-    assert.equal(html.width(), 100);
-    assert.equal(html.height(), 0);
-    html.destroy();
+    assert.equal(pixel(layer, 20, 20), RED);
+    assert.equal(stage.getIntersection({ x: 20, y: 20 }), behind);
+    const result = await html.ready().catch((error) => error);
+    assert.instanceOf(result, Error);
   });
 
   describe('with the HTML-in-Canvas API', function () {
@@ -96,7 +102,7 @@ describe('Html', function () {
       layer.add(
         new Konva.Rect({ x: 150, y: 60, width: 200, height: 20, fill: 'lime' })
       );
-      await nextPaint();
+      await nextPaint(html);
 
       // 100x50 at scale 2 covers 20..220 x 20..120
       assert.equal(pixel(layer, 25, 25), RED);
@@ -120,7 +126,7 @@ describe('Html', function () {
       const tr = new Konva.Transformer({ nodes: [html] });
       const groupTr = new Konva.Transformer({ nodes: [group] });
       layer.add(tr, groupTr);
-      await nextPaint();
+      await nextPaint(html);
 
       assert.equal(element.offsetWidth, 120, 'width sets the CSS width');
       assert.equal(html.width(), 120);
@@ -130,7 +136,7 @@ describe('Html', function () {
       let changes = 0;
       html.on('heightChange', () => changes++);
       (element.firstChild as HTMLElement).style.height = '80px';
-      await nextPaint();
+      await nextPaint(html);
 
       assert.equal(html.height(), 80);
       assert.equal(changes, 1);
@@ -140,10 +146,16 @@ describe('Html', function () {
 
       html.width(60);
       html.height(30);
-      await nextPaint();
+      await nextPaint(html);
       assert.equal(element.offsetWidth, 60);
       assert.equal(element.offsetHeight, 30);
       assert.equal(pixel(layer, 30, 60), EMPTY);
+
+      html.height(undefined);
+      await nextPaint(html);
+      html.element(undefined);
+      assert.equal(tr.height(), 0);
+      assert.equal(groupTr.height(), 0);
     });
 
     it('keeps the CSS size of the element when it has no size attrs', async function () {
@@ -155,21 +167,59 @@ describe('Html', function () {
       element.style.width = '80px';
       const html = new Konva.Html({ x: 20, y: 20, element });
       layer.add(html);
-      await nextPaint();
+      await nextPaint(html);
       assert.equal(html.width(), 80);
       assert.equal(pixel(layer, 95, 30), RED);
       assert.equal(pixel(layer, 105, 30), EMPTY);
 
+      element.style.width = '96px';
+      await nextPaint(html);
+      assert.equal(html.width(), 96);
+      assert.equal(element.offsetWidth, 96);
       html.width(120);
-      await nextPaint();
+      await nextPaint(html);
       assert.equal(element.offsetWidth, 120);
 
-      // without the attr the element takes the width of its content
+      // Releasing an explicit width restores the element's CSS sizing.
       html.width(undefined);
-      await nextPaint();
-      assert.equal(html.width(), element.offsetWidth);
-      assert.isAbove(html.width(), 0);
-      assert.isBelow(html.width(), 120);
+      await nextPaint(html);
+      assert.equal(html.width(), 96);
+    });
+
+    it('rejects an unavailable paint and recovers when visible again', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const element = makeElement('red');
+      const html = new Konva.Html({ element, width: 100 });
+      layer.add(html);
+      await nextPaint(html);
+
+      element.style.display = 'none';
+      assert.instanceOf(await html.ready().catch((e) => e), Error);
+      stage.toCanvas({ pixelRatio: 2 });
+      layer.draw();
+      assert.isNull(stage.getIntersection({ x: 20, y: 20 }));
+      element.style.display = '';
+      await nextPaint(html);
+      assert.equal(pixel(layer, 20, 20), RED);
+
+      const pending = html.ready();
+      html.element(makeElement('lime'));
+      assert.instanceOf(await pending.catch((e) => e), Error);
+      await nextPaint(html);
+      assert.equal(pixel(layer, 20, 20), '0,255,0,255');
+    });
+
+    it('settles a pending export when the stage leaves the document', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const html = new Konva.Html({ element: makeElement('red'), width: 100 });
+      layer.add(html);
+      const pending = html.ready();
+      stage.container().remove();
+      assert.instanceOf(await pending.catch((e) => e), Error);
     });
 
     it('clones the element with the node', async function () {
@@ -185,7 +235,7 @@ describe('Html', function () {
       });
       const clone = html.clone({ x: 200 });
       layer.add(html, clone);
-      await nextPaint();
+      await Promise.all([nextPaint(html), nextPaint(clone)]);
       assert.notEqual(clone.element(), html.element());
       assert.equal(pixel(layer, 30, 30), RED);
       assert.equal(pixel(layer, 210, 30), RED);
@@ -204,15 +254,16 @@ describe('Html', function () {
       stage.add(layer, otherLayer);
 
       const element = makeElement('red');
-      layer.add(new Konva.Html({ x: 20, y: 20, width: 100, element }));
+      const html = new Konva.Html({ x: 20, y: 20, width: 100, element });
+      layer.add(html);
       otherLayer.add(new Konva.Rect({ width: 10, height: 10, fill: 'blue' }));
-      await nextPaint();
+      await nextPaint(html);
       assert.equal(pixel(layer, 30, 30), RED);
 
       let otherDraws = 0;
       otherLayer.on('draw', () => otherDraws++);
       element.style.background = 'lime';
-      await nextPaint();
+      await nextPaint(html);
 
       assert.equal(pixel(layer, 30, 30), '0,255,0,255');
       assert.equal(otherDraws, 0);
@@ -230,7 +281,7 @@ describe('Html', function () {
       inner.add(html);
       outer.add(inner);
       layer.add(outer);
-      await nextPaint();
+      await nextPaint(html);
 
       const check = () => {
         const content = stage.content.getBoundingClientRect();
@@ -256,9 +307,12 @@ describe('Html', function () {
       stage.add(layer);
 
       const group = new Konva.Group({ x: 20, y: 20 });
-      group.add(new Konva.Html({ width: 100, element: makeElement('red') }));
+      const html = new Konva.Html({ width: 100, element: makeElement('blue') });
+      group.add(html);
       layer.add(group);
-      await nextPaint();
+      await html.ready();
+      html.element()!.style.background = 'red';
+      await html.ready();
 
       const exported = stage.toCanvas({ pixelRatio: 2 });
       const data = exported.getContext('2d')!.getImageData(100, 100, 1, 1).data;
@@ -286,7 +340,7 @@ describe('Html', function () {
         fill: 'blue',
       });
       layer.add(cover);
-      await nextPaint();
+      await nextPaint(html);
 
       // what a real click at the stage position would land on
       const isTarget = (x: number, y: number) => {
@@ -297,52 +351,97 @@ describe('Html', function () {
         );
         return element.contains(target);
       };
-      const takesInputAt = (x: number, y: number) => {
-        simulateMouseMove(stage, { x, y });
-        return isTarget(x, y);
-      };
-
-      // the pointer is not on the stage yet: nothing to do, and no warning
-      const warnings = countCalls(Konva.Util, 'warn', () => {
-        html.interactive(true);
-        html.interactive(false);
-      });
-      assert.equal(warnings, 0);
-
-      assert.equal(takesInputAt(40, 40), false, 'a picture by default');
-
+      assert.isFalse(isTarget(40, 40));
       html.interactive(true);
-      assert.equal(takesInputAt(40, 40), true);
-      assert.equal(takesInputAt(170, 40), false, 'under another shape');
-      assert.equal(takesInputAt(40, 40), true);
+      assert.isTrue(isTarget(40, 40));
+      assert.isFalse(isTarget(170, 40));
 
+      // The pointer never moves. A draw must update native targeting before
+      // the next click, even when only another layer changes.
       cover.moveToBottom();
       layer.draw();
-      assert.equal(takesInputAt(170, 40), true, 'now above that shape');
-
+      assert.isTrue(isTarget(170, 40));
+      const overlay = new Konva.Layer();
+      stage.add(overlay);
+      cover.moveTo(overlay);
+      overlay.draw();
+      assert.isFalse(isTarget(170, 40));
+      overlay.remove();
+      assert.isTrue(isTarget(170, 40));
       html.hide();
       layer.draw();
-      assert.equal(takesInputAt(40, 40), false, 'hidden');
+      assert.isFalse(isTarget(40, 40));
       html.show();
       layer.draw();
-      assert.equal(takesInputAt(40, 40), true);
-
-      // the pointer rests on the node: no move comes before the next click
+      assert.isTrue(isTarget(40, 40));
       html.interactive(false);
-      assert.equal(isTarget(40, 40), false);
-      html.interactive(true);
-      assert.equal(isTarget(40, 40), true);
+      assert.isFalse(isTarget(40, 40));
     });
 
-    it('lets a tap focus an interactive element', function () {
-      // Konva cancels touchstart on a shape with preventDefault, and a
-      // canceled touch does not focus an input
-      const html = new Konva.Html({ element: makeElement('red') });
-      assert.equal(html.preventDefault(), true);
+    it('routes overlapping elements through a group clip in scene order', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const bottom = new Konva.Html({
+        element: makeElement('red'),
+        width: 140,
+        interactive: true,
+      });
+      const top = new Konva.Html({
+        element: makeElement('blue'),
+        width: 140,
+        interactive: true,
+      });
+      const clipped = new Konva.Group({
+        clipFunc(ctx) {
+          ctx.arc(80, 25, 20, 0, Math.PI * 2);
+        },
+      });
+      clipped.add(top);
+      layer.add(bottom, clipped);
+      await Promise.all([nextPaint(top), nextPaint(bottom)]);
+      const rect = stage.content.getBoundingClientRect();
+      const target = (x: number) =>
+        document.elementFromPoint(rect.left + x, rect.top + 25);
+      assert.isTrue(bottom.element()!.contains(target(20)));
+      assert.isTrue(top.element()!.contains(target(80)));
+      bottom.moveToTop();
+      layer.draw();
+      assert.isTrue(bottom.element()!.contains(target(80)));
+    });
+
+    it('only exposes live controls to browser focus', async function () {
+      const stage = addVisibleStage();
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const element = makeElement('red', '<input />');
+      const field = element.querySelector('input')!;
+      const html = new Konva.Html({ element, width: 100 });
+      const group = new Konva.Group();
+      group.add(html);
+      layer.add(group);
+      await nextPaint(html);
+      function canFocus() {
+        field.focus();
+        return document.activeElement === field;
+      }
+      assert.isFalse(canFocus());
       html.interactive(true);
-      assert.equal(html.preventDefault(), false);
-      html.preventDefault(true);
-      assert.equal(html.preventDefault(), true);
+      assert.isTrue(canFocus());
+      group.listening(false);
+      layer.draw();
+      field.blur();
+      assert.isFalse(canFocus());
+      group.listening(true);
+      group.cache();
+      layer.draw();
+      assert.isFalse(canFocus());
+      group.clearCache();
+      layer.draw();
+      assert.isTrue(canFocus());
+      group.remove();
+      assert.isFalse(element.isConnected);
+      assert.isFalse(canFocus());
     });
 
     it('moves the element with the node, and gives it back on destroy', async function () {
@@ -357,11 +456,11 @@ describe('Html', function () {
       const html = new Konva.Html({ x: 20, y: 20, width: 100, element });
       const other = new Konva.Html({ element: makeElement('blue') });
       layer.add(html, other);
-      await nextPaint();
+      await nextPaint(html);
       assert.equal(stage.content.contains(element), true);
 
       html.moveTo(layer2);
-      await nextPaint();
+      await nextPaint(html);
       assert.equal(stage2.content.contains(element), true);
       assert.equal(pixel(layer2, 30, 30), RED);
       assert.equal(pixel(layer, 30, 30), EMPTY);
@@ -369,11 +468,12 @@ describe('Html', function () {
       html.destroy();
       assert.equal(element.parentNode, null);
       assert.equal(element.style.pointerEvents, '');
-      assert.equal(stage2.content.querySelectorAll('canvas').length, 1);
-      // the first stage still has a node, so it keeps its host canvas
-      assert.equal(stage.content.querySelectorAll('canvas').length, 2);
-      other.destroy();
-      assert.equal(stage.content.querySelectorAll('canvas').length, 1);
+      assert.equal(element.style.width, '');
+      assert.isTrue(stage.content.contains(other.element()!));
+      other.remove();
+      layer.add(new Konva.Rect());
+      other.remove();
+      assert.equal(layer.getChildren().length, 1);
     });
   });
 });

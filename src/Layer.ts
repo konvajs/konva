@@ -123,6 +123,7 @@ export class Layer extends Container<Group | Shape> {
   clear(bounds?: IRect) {
     this.getContext().clear(bounds);
     this.getHitCanvas().getContext().clear(bounds);
+    this.getStage()?._htmlInput?.update();
     return this;
   }
   private _syncCanvasOrder() {
@@ -301,6 +302,7 @@ export class Layer extends Container<Group | Shape> {
         this._waitingForDraw = false;
         this._hitGraphStale = true;
         this.drawScene();
+        if (this.getStage()?._htmlInput) this.drawHit();
       }
     });
   }
@@ -460,6 +462,7 @@ export class Layer extends Container<Group | Shape> {
     }
 
     Container.prototype.drawHit.call(this, canvas, top);
+    if (!can && !top) this.getStage()?._htmlInput?.update();
     return this;
   }
   /**

@@ -175,6 +175,7 @@ stage.container(undefined);
 // Html takes a DOM element and a boolean `interactive`
 const html = new Konva.Html({ element: document.createElement('div') });
 const htmlElement: HTMLElement | undefined = html.element();
+const htmlReady: Promise<void> = html.ready();
 const interactiveHtml: Konva.Html = html.interactive(true);
 // @ts-expect-error interactive accepts a boolean only
 html.interactive('yes');

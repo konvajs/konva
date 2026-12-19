@@ -8,6 +8,7 @@ import { SceneCanvas, HitCanvas } from './Canvas.ts';
 import type { GetSet, Vector2d } from './types.ts';
 import type { Shape } from './Shape.ts';
 import type { Layer } from './Layer.ts';
+import type { HtmlInput } from './shapes/HtmlInput.ts';
 import { DD } from './DragAndDrop.ts';
 import { _registerNode } from './Global.ts';
 import * as PointerEvents from './PointerEvents.ts';
@@ -188,6 +189,7 @@ export class Stage extends Container<Layer, StageConfig> {
   _lastClicks: Partial<Record<EventType, Click>> = {};
 
   bufferHitCanvas: HitCanvas;
+  _htmlInput?: HtmlInput;
 
   constructor(config: StageConfig) {
     super(checkNoClip(config));
@@ -491,6 +493,10 @@ export class Stage extends Container<Layer, StageConfig> {
   getLayers() {
     return this.getChildren();
   }
+  _setChildrenIndices() {
+    super._setChildrenIndices();
+    this._htmlInput?.update();
+  }
   _bindContentEvents() {
     if (!Konva.isBrowser) {
       return;
@@ -499,6 +505,12 @@ export class Stage extends Container<Layer, StageConfig> {
       this.content.addEventListener(
         event,
         (evt) => {
+          // Keep native control gestures out of Konva's drag and click handlers.
+          if (
+            this._htmlInput &&
+            (evt.target as Element)?.closest?.('canvas[content="drawable"]')
+          )
+            return;
           this._batchEvents(() => this[methodName](evt));
         },
         { passive: false }

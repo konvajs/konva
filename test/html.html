@@ -1,352 +1,999 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>KonvaJS Html Sandbox</title>
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, user-scalable=1.0, minimum-scale=1.0, maximum-scale=1.0"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Konva.Html · Canvas experiments</title>
     <style>
-      body {
-        margin: 0;
-        font-family: Arial, sans-serif;
-        background: #f0f0f0;
-      }
-      #controls {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px 18px;
-        align-items: center;
-        padding: 10px 16px;
-        background: #fff;
-        border-bottom: 1px solid #ccc;
-        font-size: 13px;
-      }
-      #controls b {
-        margin-right: 4px;
-      }
-      #note {
-        padding: 6px 16px;
-        font-size: 12px;
-        color: #555;
-      }
-      #container {
-        background: #fff;
-      }
-
-      /* the elements drawn by Konva.Html */
-      .card {
-        padding: 12px;
-        border-radius: 10px;
-        border: 2px solid #4a6cf7;
-        background: #fff;
-        font:
-          14px Arial,
-          sans-serif;
-      }
-      .card h3 {
-        margin: 0 0 8px;
-      }
-      .card input,
-      .card select,
-      .card button {
-        font: inherit;
-        margin: 3px 0;
-      }
-      .card input[type='text'] {
-        width: 100%;
+      * {
         box-sizing: border-box;
       }
-      .sticker {
-        padding: 10px;
-        background: #ffe066;
+      body {
+        --ink: #17182a;
+        --blue: #4142d9;
+        --mono: 'SFMono-Regular', Consolas, monospace;
+        margin: 0;
+        background: #f7f7f2;
+        color: var(--ink);
         font:
-          15px Georgia,
-          serif;
-        box-shadow: inset 0 0 0 1px #d4b106;
+          15px/1.45 system-ui,
+          sans-serif;
+        accent-color: var(--blue);
       }
-      .sticker .clock {
-        font: bold 20px monospace;
+      main {
+        width: min(1080px, 94%);
+        margin: 3vh auto;
       }
-      .sticker .dot {
-        display: inline-block;
-        width: 12px;
-        height: 12px;
-        border-radius: 50%;
-        background: #e03131;
-        animation: pulse 1s infinite alternate;
+      header,
+      footer,
+      #controls,
+      .actions,
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
       }
-      @keyframes pulse {
-        to {
-          transform: scale(0.3);
+      header,
+      footer {
+        justify-content: space-between;
+      }
+      h1 {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: clamp(26px, 4vw, 38px);
+        letter-spacing: -0.05em;
+        margin: 0;
+      }
+      h1 small {
+        font: 600 11px var(--mono);
+        letter-spacing: 0.08em;
+        color: var(--blue);
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      a {
+        cursor: pointer;
+      }
+      button,
+      select {
+        border: 1px solid #cbcbc7;
+        border-radius: 8px;
+        background: white;
+        padding: 8px 14px;
+        font-weight: 600;
+      }
+      button:hover {
+        border-color: var(--blue);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #export {
+        background: var(--ink);
+        border-color: transparent;
+        color: white;
+      }
+      #export:hover {
+        background: var(--blue);
+      }
+      nav {
+        gap: 6px;
+        margin: 22px 0 14px;
+      }
+      nav a {
+        padding: 8px 12px;
+        color: #4b4d63;
+        font-weight: 600;
+        border-radius: 8px;
+        text-decoration: none;
+      }
+      nav a:not([aria-current]):hover {
+        background: #e9e9e2;
+      }
+      nav [aria-current] {
+        background: var(--blue);
+        color: white;
+      }
+      nav span {
+        font: 12px var(--mono);
+        margin-right: 8px;
+        opacity: 0.82;
+      }
+      #container {
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      #hint {
+        margin: 0;
+        max-width: 54ch;
+        color: #48495a;
+      }
+      #notice {
+        padding: 18px;
+        background: #ffe4cc;
+        border-radius: 10px;
+      }
+      footer {
+        margin: 18px 0;
+      }
+      #controls label {
+        display: flex;
+        gap: 7px;
+        align-items: center;
+      }
+      input[type='range'] {
+        width: 118px;
+      }
+      input[type='checkbox'] {
+        width: 18px;
+        height: 18px;
+      }
+      output {
+        font: 14px var(--mono);
+      }
+      @media (max-width: 700px) {
+        main {
+          margin: 14px auto;
         }
+        nav {
+          gap: 2px;
+          margin: 12px 0;
+        }
+        nav a {
+          padding: 7px;
+          font-size: 14px;
+        }
+        nav span {
+          display: none;
+        }
+        #controls {
+          gap: 8px;
+        }
+      }
+
+      /* The following styles are painted into the scene by Konva.Html. */
+      .editor {
+        display: grid;
+        gap: 12px;
+        padding: 20px;
+        background: #fffdf8;
+        border-radius: 0 0 14px 14px;
+      }
+      .editor label {
+        display: grid;
+        gap: 4px;
+        font-weight: 600;
+      }
+      .editor input[type='text'],
+      .editor select {
+        font: 16px system-ui;
+        width: 100%;
+        border: 1px solid #d5d5dc;
+        border-radius: 6px;
+        padding: 8px 10px;
+      }
+      .editor input[type='range'] {
+        width: 100%;
+        margin: 4px 0;
+      }
+      .editor .check {
+        display: flex;
+        align-items: center;
+      }
+      .ticket {
+        background: #f9e44c;
+        padding: 22px;
+        display: grid;
+        grid-template-columns: 1fr 32px;
+        gap: 12px;
+        font: bold 14px var(--mono);
+      }
+      .ticket strong {
+        display: block;
+        font:
+          900 70px/0.95 Arial,
+          sans-serif;
+        letter-spacing: -0.085em;
+        margin: 18px 0;
+      }
+      .barcode {
+        background: repeating-linear-gradient(
+          0deg,
+          currentColor 0 2px,
+          transparent 2px 4px,
+          currentColor 4px 9px,
+          transparent 9px 12px,
+          currentColor 12px 13px,
+          transparent 13px 15px
+        );
+      }
+      #vote {
+        display: grid;
+        width: 100%;
+        height: 176px;
+        padding: 22px;
+        text-align: left;
+        background: #ddff95;
+        border: none;
+        border-radius: 22px;
+        font: bold 17px var(--mono);
+      }
+      #vote:hover {
+        background: #efffc6;
+      }
+      #vote b {
+        font: bold 76px/1 system-ui;
+        letter-spacing: -0.06em;
+      }
+      .receipt {
+        padding: 20px;
+        background: #fffdf4;
+        font: 15px/1.25 var(--mono);
+      }
+      .receipt strong {
+        display: block;
+        font:
+          italic bold 30px Georgia,
+          serif;
+        letter-spacing: -0.06em;
+        margin-bottom: 12px;
+      }
+      .receipt section {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+        padding: 16px 0;
+        margin-bottom: 14px;
+        border-block: 1px dashed;
+      }
+      .map {
+        position: relative;
+        height: 1080px;
+        color: #324538;
+        background:
+          linear-gradient(
+            63deg,
+            transparent 47%,
+            #f9fff2 47% 49%,
+            transparent 49%
+          ),
+          repeating-linear-gradient(
+            12deg,
+            transparent 0 60px,
+            #f9fff2 60px 68px
+          ),
+          repeating-linear-gradient(102deg, #d3e1c1 0 98px, #f9fff2 98px 106px);
+      }
+      .map span {
+        position: absolute;
+        font: bold 17px var(--mono);
+        transform: rotate(12deg);
+        letter-spacing: 2px;
+      }
+      .clock {
+        font: bold 40px var(--mono);
+        text-align: center;
+        padding: 16px 0;
+        border-radius: 14px;
+        background: #ffe4f0;
       }
     </style>
   </head>
-
   <body>
-    <div id="controls">
-      <span>
-        <b>Card</b>
-        <label><input type="checkbox" id="interactive" /> interactive</label>
-        <button id="toTop">to top</button>
-        <button id="toBottom">to bottom</button>
-        <button id="toggleVisible">hide / show</button>
-      </span>
-      <span>
-        <b>Group</b>
-        <label><input type="checkbox" id="cache" /> cache</label>
-        <select id="filter">
-          <option value="">no filter</option>
-          <option>Blur</option>
-          <option>Grayscale</option>
-          <option>Invert</option>
-          <option>Sepia</option>
-          <option>Pixelate</option>
-        </select>
-        <label>
-          opacity
-          <input
-            type="range"
-            id="opacity"
-            min="0.1"
-            max="1"
-            step="0.05"
-            value="1"
-          />
-        </label>
-        <label>
-          rotation
-          <input type="range" id="rotation" min="-180" max="180" value="-8" />
-        </label>
-        <label><input type="checkbox" id="clip" /> clip</label>
-      </span>
-      <span>
-        <b>Stage</b>
-        <label>
-          zoom
-          <input
-            type="range"
-            id="zoom"
-            min="0.5"
-            max="3"
-            step="0.05"
-            value="1"
-          />
-        </label>
-        <button id="export">export PNG (2x)</button>
-      </span>
-    </div>
-    <div id="note">
-      Click a node to select it, drag to move, use the handles to scale.
-      Double-click the card to type into it; click elsewhere to stop. Filters
-      cache the group, and a cached group is a frozen picture: the clock stops
-      until the cache is turned off.
-    </div>
-    <div id="container"></div>
+    <main>
+      <header>
+        <h1>
+          <svg width="38" height="40" viewBox="0 0 38 40" aria-hidden="true">
+            <path fill="#17182a" d="M0 29 19 19 38 29 19 39Z" />
+            <path fill="#ff835c" d="M0 20 19 10 38 20 19 30Z" />
+            <path fill="#4142d9" d="M0 11 19 1 38 11 19 21Z" />
+          </svg>
+          Konva.Html <small>EXPERIMENTAL</small>
+        </h1>
+        <div class="actions">
+          <button id="reset" disabled>Reset scene</button>
+          <button id="export" disabled>Export PNG · 2×</button>
+        </div>
+      </header>
+      <nav aria-label="Canvas experiments"></nav>
+      <p id="notice" role="alert" hidden></p>
+      <div id="container"></div>
+      <footer>
+        <p id="hint"></p>
+        <div id="controls"></div>
+      </footer>
+    </main>
+    <script src="../konva.js"></script>
+    <script>
+      const $ = (selector) => document.querySelector(selector);
+      const container = $('#container');
+      const controls = $('#controls');
+      const demos = {
+        postcard: [
+          'Postcard',
+          'Edit the title, change the sky or slide the sun. Drag the dark header to move the whole editor.',
+          postcard,
+        ],
+        ticket: [
+          'Transformer',
+          'Drag the HTML ticket. Use the corners to resize it and the round handle above it to rotate.',
+          ticket,
+        ],
+        votes: [
+          'Hit testing',
+          'Hold the pointer over the right half and press C. Click after each change to see which side gets the vote.',
+          votes,
+        ],
+        receipt: [
+          'Auto size',
+          'Add items or narrow the paper. The blue guides follow the size the browser gives the receipt.',
+          receipt,
+        ],
+        map: [
+          'Pan & clip',
+          'Drag the map inside the window. Zoom in to see the street names and train line scale together.',
+          transit,
+        ],
+        clock: [
+          'Snapshot',
+          'Compare the live clock with a cached copy. Capture the time again or filter the frozen display.',
+          clocks,
+        ],
+      };
 
-    <script type="module">
-      import Konva from '../src/index.ts';
-
-      const stage = new Konva.Stage({
-        container: 'container',
-        width: window.innerWidth,
-        height: window.innerHeight - 110,
-      });
-      const layer = new Konva.Layer();
-      const topLayer = new Konva.Layer();
-      stage.add(layer, topLayer);
-
-      function element(className, html) {
-        const el = document.createElement('div');
-        el.className = className;
-        el.innerHTML = html;
-        return el;
+      function notice(message) {
+        $('#notice').textContent = message;
+        $('#notice').hidden = false;
       }
 
-      // --- shapes below the card
-      layer.add(
-        new Konva.Rect({
-          x: 40,
-          y: 40,
-          width: 220,
-          height: 160,
-          fill: '#b2f2bb',
-          stroke: '#2f9e44',
-          name: 'selectable',
-          draggable: true,
-        })
-      );
+      let current;
+      if (!window.Konva?.Html?.prototype.ready) {
+        notice(
+          'Build this checkout with npm run build, then reopen test/html.html to load Konva.Html.'
+        );
+      } else if (
+        !('requestPaint' in HTMLCanvasElement.prototype) ||
+        !('updateElementGeometry' in HTMLCanvasElement.prototype) ||
+        !('drawElementImage' in CanvasRenderingContext2D.prototype)
+      ) {
+        notice(
+          'These experiments need HTML-in-Canvas. Open this file in a browser that supports requestPaint, drawElementImage and updateElementGeometry.'
+        );
+      } else {
+        Object.entries(demos).forEach(([id, [name]], index) => {
+          $('nav').insertAdjacentHTML(
+            'beforeend',
+            `<a href="#${id}"><span>0${index + 1}</span>${name}</a>`
+          );
+        });
+        $('#reset').disabled = false;
+        $('#reset').onclick = mount;
+        window.addEventListener('hashchange', mount);
+        mount();
+        new ResizeObserver(() => {
+          const compact = container.clientWidth < 680;
+          if (compact !== current.compact) mount();
+          else if (container.clientWidth !== current.stage.width()) resize();
+        }).observe(container);
+      }
 
-      // --- an Html node on its own: a form
-      const card = new Konva.Html({
-        x: 120,
-        y: 90,
-        width: 260,
-        name: 'selectable',
-        draggable: true,
-        shadowColor: 'black',
-        shadowBlur: 12,
-        shadowOpacity: 0.3,
-        shadowOffsetY: 4,
-        element: element(
-          'card',
-          `<h3>Konva.Html card</h3>
-           A real <b>DOM</b> form, drawn <i>inside</i> the canvas.
-           <input type="text" placeholder="double-click the card, then type" />
-           <select><option>one</option><option>two</option><option>three</option></select>
-           <label><input type="checkbox" checked /> checkbox</label>
-           <button>Add a line</button>`
-        ),
-      });
-      layer.add(card);
-      // the node grows with its element
-      card
-        .element()
-        .querySelector('button')
-        .addEventListener('click', () => {
-          card
-            .element()
-            .insertAdjacentHTML('beforeend', '<div>one more line</div>');
+      function resize() {
+        const { stage, w, h } = current;
+        const width = container.clientWidth;
+        const scale = width / w;
+        stage.scale({ x: scale, y: scale });
+        stage.size({ width, height: Math.round(h * scale) });
+      }
+
+      async function mount() {
+        current?.controller.abort();
+        current?.stage.destroy();
+        const id = Object.hasOwn(demos, location.hash.slice(1))
+          ? location.hash.slice(1)
+          : 'postcard';
+        const [, hint, createScene] = demos[id];
+        for (const link of $('nav').children) {
+          if (link.hash === '#' + id) link.setAttribute('aria-current', 'page');
+          else link.removeAttribute('aria-current');
+        }
+        $('#notice').hidden = true;
+        $('#hint').textContent = hint;
+        controls.replaceChildren();
+        const download = $('#export');
+        download.disabled = true;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const stage = new Konva.Stage({ container });
+        const layer = new Konva.Layer();
+        const compact = container.clientWidth < 680;
+        current = {
+          stage,
+          layer,
+          compact,
+          w: compact ? 440 : 960,
+          h: compact ? 630 : 460,
+          controller,
+        };
+        resize();
+        stage.add(layer);
+
+        const ready = () =>
+          Promise.all(stage.find('Html').map((node) => node.ready()));
+        try {
+          await createScene(current);
+          if (signal.aborted) return;
+          stage.draw();
+          await ready();
+          if (signal.aborted) return;
+          download.disabled = false;
+        } catch (error) {
+          if (!signal.aborted)
+            notice('Could not prepare this scene. ' + error.message);
+          return;
+        }
+
+        download.onclick = async () => {
+          download.disabled = true;
+          try {
+            await ready();
+            if (signal.aborted) return;
+            const blob = await stage.toBlob({ pixelRatio: 2 });
+            if (signal.aborted) return;
+            const link = document.createElement('a');
+            link.download = id + '@2x.png';
+            link.href = URL.createObjectURL(blob);
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          } catch (error) {
+            if (!signal.aborted) notice('Export failed. ' + error.message);
+          } finally {
+            if (!signal.aborted) download.disabled = false;
+          }
+        };
+      }
+
+      function html(parent, className, content, config) {
+        const element = document.createElement('div');
+        element.className = className;
+        element.innerHTML = content;
+        const node = new Konva.Html({ element, ...config });
+        parent.add(node);
+        return node;
+      }
+
+      function label(parent, text, x, y, config) {
+        const node = new Konva.Text({
+          text,
+          x,
+          y,
+          fill: '#17182a',
+          fontFamily: 'monospace',
+          fontSize: 16,
+          listening: false,
+          ...config,
+        });
+        parent.add(node);
+        return node;
+      }
+
+      function background({ layer, w, h }, fill) {
+        layer.add(
+          new Konva.Rect({ width: w, height: h, fill, listening: false })
+        );
+      }
+
+      function postcard({ layer, w, h, compact }) {
+        const horizon = compact ? 226 : 285;
+        const x = compact ? 315 : 426;
+        const sky = new Konva.Rect({
+          width: w,
+          height: horizon,
+          fillLinearGradientStartPoint: { x: 0, y: 0 },
+          fillLinearGradientEndPoint: { x: 0, y: horizon },
+        });
+        const sun = new Konva.Circle({ x, radius: compact ? 64 : 105 });
+        const water = new Konva.Rect({
+          y: horizon,
+          width: w,
+          height: h - horizon,
+        });
+        const reflection = new Konva.Group({ x, y: horizon });
+        layer.add(sky, sun, water, reflection);
+        for (let i = 0; i < 22; i++) {
+          const width = (1 - i / 24) * (105 + 68 * Math.cos(i * 3));
+          reflection.add(
+            new Konva.Rect({
+              x: -width / 2 + 15 * Math.sin(i),
+              y: i * 8,
+              width,
+              height: 3,
+              fill: '#fff2be',
+              opacity: 0.8 - i / 30,
+            })
+          );
+        }
+        layer.add(
+          new Konva.Line({
+            points: [
+              0,
+              horizon - 88,
+              x * 0.36,
+              horizon - 32,
+              x * 0.51,
+              horizon - 35,
+              x * 0.78,
+              horizon + 14,
+              0,
+              horizon + 14,
+            ],
+            fill: '#633354',
+            closed: true,
+          }),
+          new Konva.Line({
+            points: [0, horizon - 41, x * 0.44, horizon + 28, 0, h],
+            fill: '#241f40',
+            closed: true,
+          })
+        );
+        label(layer, 'POSTCARD CLUB   /   Nº 01', 30, 30, { fontSize: 14 });
+        const title = label(layer, '', 26, 56, {
+          fontFamily: 'Georgia',
+          fontStyle: 'italic',
+          fontSize: compact ? 64 : 100,
         });
 
-      // --- a shape above the card
-      layer.add(
-        new Konva.Star({
-          x: 400,
-          y: 110,
-          numPoints: 5,
-          innerRadius: 30,
-          outerRadius: 60,
-          fill: '#ff8787',
-          opacity: 0.85,
-          stroke: '#c92a2a',
-          name: 'selectable',
+        const panel = new Konva.Group({
+          x: compact ? 62 : 602,
+          y: compact ? 288 : 67,
           draggable: true,
-        })
-      );
-
-      // --- nested groups: shapes and an Html node, transformed together
-      const group = new Konva.Group({
-        x: 560,
-        y: 120,
-        rotation: -8,
-        name: 'selectable',
-        draggable: true,
-      });
-      const inner = new Konva.Group({ x: 30, y: 40, scaleX: 1.2, scaleY: 1.2 });
-      group.add(
-        new Konva.Rect({
-          width: 340,
-          height: 260,
-          fill: '#d0ebff',
-          stroke: '#1971c2',
-          cornerRadius: 12,
-        })
-      );
-      const sticker = new Konva.Html({
-        rotation: 6,
-        width: 200,
-        element: element(
-          'sticker',
-          `<span class="dot"></span> Html in a <b>nested group</b><br />
-           <span class="clock"></span><br />
-           <small>with a CSS animation</small>`
-        ),
-      });
-      inner.add(sticker);
-      inner.add(
-        new Konva.Circle({
-          x: 200,
-          y: 120,
-          radius: 40,
-          fill: '#9775fa',
-          opacity: 0.8,
-        })
-      );
-      group.add(inner);
-      layer.add(group);
-
-      const clock = sticker.element().querySelector('.clock');
-      const tick = () => (clock.textContent = new Date().toLocaleTimeString());
-      tick();
-      setInterval(tick, 1000);
-
-      // --- another layer, above everything
-      topLayer.add(
-        new Konva.Circle({
-          x: 400,
-          y: 250,
-          radius: 45,
-          fill: '#ffa94d',
-          stroke: '#d9480f',
-          opacity: 0.9,
-          name: 'selectable',
-          draggable: true,
-        })
-      );
-
-      // --- selection
-      const tr = new Konva.Transformer({ rotateMode: 'corners' });
-      topLayer.add(tr);
-
-      const $ = (id) => document.getElementById(id);
-      function setInteractive(on) {
-        card.interactive(on);
-        // a drag inside the element must not move the node
-        card.draggable(!on);
-        $('interactive').checked = on;
-      }
-
-      stage.on('click tap', (e) => {
-        const node = e.target.findAncestor('.selectable', true);
-        tr.nodes(node ? [node] : []);
-        if (node !== card) {
-          setInteractive(false);
-        }
-      });
-      card.on('dblclick dbltap', () => setInteractive(true));
-
-      // --- controls
-      $('interactive').onchange = (e) => setInteractive(e.target.checked);
-      $('toTop').onclick = () => card.moveToTop();
-      $('toBottom').onclick = () => card.moveToBottom();
-      $('toggleVisible').onclick = () => card.visible(!card.visible());
-
-      function updateGroup() {
-        const filter = $('filter').value;
-        if (filter) {
-          $('cache').checked = true;
-        }
-        group.clearCache();
-        group.filters(filter ? [Konva.Filters[filter]] : []);
-        if ($('cache').checked) {
-          group.cache();
-        }
-      }
-      $('cache').onchange = updateGroup;
-      $('filter').onchange = updateGroup;
-      group.blurRadius(4);
-      group.pixelSize(6);
-      $('opacity').oninput = (e) => group.opacity(Number(e.target.value));
-      $('rotation').oninput = (e) => {
-        group.rotation(Number(e.target.value));
-      };
-      $('clip').onchange = (e) => {
-        inner.clip(
-          e.target.checked ? { x: 0, y: 0, width: 150, height: 300 } : {}
+        });
+        layer.add(panel);
+        panel.add(
+          new Konva.Rect({
+            width: 316,
+            height: 43,
+            fill: '#17182a',
+            cornerRadius: [14, 14, 0, 0],
+          })
         );
-        updateGroup();
-      };
-      $('zoom').oninput = (e) => {
-        const scale = Number(e.target.value);
-        stage.scale({ x: scale, y: scale });
-      };
-      $('export').onclick = async () => {
-        const blob = await stage.toBlob({ pixelRatio: 2 });
-        window.open(URL.createObjectURL(blob));
-      };
+        label(panel, '≡   Postcard settings', 18, 13, { fill: 'white' });
+        const form = html(
+          panel,
+          'editor',
+          `
+          <label>Title <input id="title" type="text" maxlength="18" value="Paloma"></label>
+          <label>Palette
+            <select id="palette"><option>Apricot dusk</option><option>Blue hour</option><option>Sea glass</option></select>
+          </label>
+          <label>Sun height <input id="sun" type="range" min="0" max="100" value="56"></label>
+          <label class="check"><input id="glow" type="checkbox" checked> Reflections</label>`,
+          { width: 316, y: 43, interactive: true }
+        );
+        const palettes = [
+          ['#f48472', '#ffde98', '#fff8ca', '#b74252'],
+          ['#9e9cef', '#f5cceb', '#fff4fe', '#3a3e9c'],
+          ['#6fcac0', '#e8f5b9', '#fffecc', '#217080'],
+        ];
+        const root = form.element();
+        function update() {
+          const [skyTop, skyBottom, light, sea] =
+            palettes[root.querySelector('select').selectedIndex];
+          sky.fillLinearGradientColorStops([0, skyTop, 1, skyBottom]);
+          water.fill(sea);
+          sun
+            .fill(light)
+            .y(
+              horizon -
+                Number(root.querySelector('#sun').value) * (compact ? 1.1 : 1.5)
+            );
+          reflection.visible(root.querySelector('#glow').checked);
+          title.text(root.querySelector('#title').value);
+          const fit = Math.min(1, (compact ? 360 : 550) / title.width());
+          title.scale({ x: fit, y: fit });
+        }
+        root.oninput = update;
+        update();
+      }
+
+      function ticket(scene) {
+        const { layer, w, h, compact } = scene;
+        background(scene, '#ff835b');
+        const vinyl = new Konva.Group({
+          x: w / 2 + (compact ? 59 : 155),
+          y: h / 2,
+        });
+        layer.add(vinyl);
+        vinyl.add(new Konva.Circle({ radius: 198, fill: '#18172a' }));
+        for (let radius = 84; radius < 196; radius += 7) {
+          vinyl.add(
+            new Konva.Circle({ radius, stroke: '#484657', strokeWidth: 1 })
+          );
+        }
+        vinyl.add(
+          new Konva.Circle({ radius: 70, fill: '#d3b1fd' }),
+          new Konva.Circle({ radius: 9, fill: '#ff835b' })
+        );
+        const pass = html(
+          layer,
+          'ticket',
+          `
+          <div>FRI · 17 JUL · 21:00<strong>After<br>Hours</strong>JAZZ CLUB / ADMIT ONE</div>
+          <div class="barcode"></div>`,
+          {
+            width: 312,
+            x: w / 2 - (compact ? 172 : 257),
+            y: h / 2 - 84,
+            rotation: -10,
+            draggable: true,
+          }
+        );
+        const transformer = new Konva.Transformer({
+          nodes: [pass],
+          padding: 7,
+          anchorSize: 14,
+          anchorCornerRadius: 7,
+          enabledAnchors: [
+            'top-left',
+            'top-right',
+            'bottom-left',
+            'bottom-right',
+          ],
+          borderStroke: '#3536da',
+          anchorStroke: '#3536da',
+          flipEnabled: false,
+          boundBoxFunc: (oldBox, box) => (box.width < 80 ? oldBox : box),
+        });
+        layer.add(transformer);
+        controls.innerHTML = `
+          <label><input id="handles" type="checkbox" checked> Handles</label>
+          <label>Opacity <input id="opacity" type="range" min="0.1" max="1" step="0.05" value="1"></label>`;
+        $('#handles').onchange = (event) =>
+          transformer.visible(event.target.checked);
+        $('#opacity').oninput = (event) =>
+          pass.opacity(Number(event.target.value));
+      }
+
+      function votes(scene) {
+        const { stage, layer, w, h, controller } = scene;
+        background(scene, '#27234d');
+        const x = w / 2;
+        const y = h / 2 - 88;
+        const button = html(
+          layer,
+          '',
+          '<button id="vote">HTML + 1<b>0</b></button>',
+          { x: x - 185, y, width: 370, interactive: true }
+        );
+        const front = new Konva.Layer();
+        stage.add(front);
+        const cover = new Konva.Group({ x, y });
+        front.add(cover);
+        cover.add(
+          new Konva.Rect({
+            width: 185,
+            height: 176,
+            fill: '#ff987a',
+            cornerRadius: [0, 22, 22, 0],
+          })
+        );
+        label(cover, 'KONVA + 1', 22, 25, { fontStyle: 'bold', fontSize: 17 });
+        const digits = label(cover, '0', 22, 76, {
+          fontFamily: 'Arial',
+          fontStyle: 'bold',
+          fontSize: 76,
+        });
+        const score = label(layer, '', x - 185, y + 210, {
+          width: 370,
+          align: 'center',
+          fill: 'white',
+        });
+        let nativeVotes = 0;
+        let shapeVotes = 0;
+        function update() {
+          button.element().querySelector('b').textContent = nativeVotes;
+          digits.text(String(shapeVotes));
+          score.text(`HTML ${nativeVotes}     /     KONVA ${shapeVotes}`);
+        }
+        button.element().querySelector('button').onclick = () => {
+          nativeVotes++;
+          update();
+        };
+        cover.on('click tap', () => {
+          shapeVotes++;
+          update();
+        });
+        update();
+
+        controls.innerHTML =
+          '<label><input id="cover" type="checkbox" checked> Show cover (C)</label>';
+        const toggle = $('#cover');
+        toggle.onchange = () => cover.visible(toggle.checked);
+        document.addEventListener(
+          'keydown',
+          (event) => {
+            if (
+              !event.repeat &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.altKey &&
+              event.key.toLowerCase() === 'c'
+            ) {
+              toggle.click();
+            }
+          },
+          { signal: controller.signal }
+        );
+      }
+
+      function receipt(scene) {
+        const { layer, w, h } = scene;
+        background(scene, '#b9dbff');
+        const paper = html(
+          layer,
+          'receipt',
+          '<strong>Corner Café</strong><section></section><b></b>',
+          {
+            y: 55,
+            width: 318,
+          }
+        );
+        const menu = [
+          ['Cold brew', 5],
+          ['Almond croissant', 4],
+          ['Lemon & thyme cake', 6],
+          ['Mango tea', 4],
+          ['Toasted sandwich', 7],
+          ['Sparkling water', 3],
+        ];
+        let count = 3;
+        const bounds = new Konva.Rect({
+          stroke: '#2845ce',
+          strokeWidth: 2,
+          dash: [5, 5],
+        });
+        layer.add(bounds);
+        const size = label(layer, '', 0, 0, {
+          width: w,
+          align: 'center',
+          fill: '#1739bb',
+        });
+        function measure() {
+          const width = paper.width();
+          const height = paper.height();
+          paper.x((w - width) / 2).y((h - height) / 2);
+          bounds.setAttrs({
+            x: paper.x() - 9,
+            y: paper.y() - 9,
+            width: width + 18,
+            height: height + 18,
+          });
+          size.y(paper.y() + height + 20).text(`${width} × ${height} px`);
+        }
+        paper.on('widthChange heightChange', measure);
+        controls.innerHTML = `
+          <button id="remove">− Item</button><button id="add">+ Item</button>
+          <label>Width <input id="width" type="range" min="228" max="364" value="318"></label>`;
+        function update() {
+          const items = menu.slice(0, count);
+          const el = paper.element();
+          el.querySelector('section').innerHTML = items
+            .map(
+              ([item, price]) => `<span>${item}</span><span>$${price}.00</span>`
+            )
+            .join('');
+          el.querySelector('b').textContent =
+            'Total  $' +
+            items.reduce((sum, [, price]) => sum + price, 0) +
+            '.00';
+          $('#remove').disabled = count === 1;
+          $('#add').disabled = count === menu.length;
+        }
+        $('#remove').onclick = () => {
+          count--;
+          update();
+        };
+        $('#add').onclick = () => {
+          count++;
+          update();
+        };
+        $('#width').oninput = (event) =>
+          paper.width(Number(event.target.value));
+        update();
+      }
+
+      function transit(scene) {
+        const { layer, w, h, compact } = scene;
+        background(scene, '#234243');
+        const viewport = new Konva.Group({ x: w / 2, y: h / 2 });
+        layer.add(viewport);
+        // Reuse the same contour for the window and its painted edge.
+        const outline = [];
+        for (let i = 0; i < 360; i++) {
+          const angle = (i * Math.PI) / 180;
+          const radius = 1 + 0.055 * Math.cos(10 * angle);
+          outline.push(
+            (compact ? 188 : 380) * radius * Math.cos(angle),
+            (compact ? 257 : 194) * radius * Math.sin(angle)
+          );
+        }
+        const frame = new Konva.Line({
+          points: outline,
+          closed: true,
+          stroke: '#edf89b',
+          strokeWidth: 6,
+          listening: false,
+        });
+        const clip = (context) => {
+          context.moveTo(outline[0], outline[1]);
+          for (let i = 2; i < outline.length; i += 2)
+            context.lineTo(outline[i], outline[i + 1]);
+          context.closePath();
+        };
+        viewport.clipFunc(clip);
+        const map = new Konva.Group({ draggable: true });
+        viewport.add(map);
+        const streets = html(
+          map,
+          'map',
+          `
+          <span style="left:485px; top:385px">WEST END</span>
+          <span style="left:690px; top:458px">CENTRAL</span>
+          <span style="left:835px; top:612px">ORCHARD</span>
+          <span style="left:590px; top:655px">THE DOCKS</span>`,
+          { width: 1440, x: -720, y: -540 }
+        );
+        map.add(
+          new Konva.Line({
+            points: [-720, 116, -5, 268, 77, 184, 190, -540],
+            stroke: '#77ccec',
+            strokeWidth: 60,
+            lineJoin: 'round',
+          })
+        );
+        const stops = [
+          -410, -95, -230, -57, -80, -25, 0, 55, 200, 97, 326, -28, 540, -28,
+        ];
+        map.add(
+          new Konva.Line({
+            points: stops,
+            stroke: '#ca3422',
+            strokeWidth: 9,
+            lineJoin: 'round',
+          })
+        );
+        for (let i = 0; i < stops.length; i += 2) {
+          map.add(
+            new Konva.Circle({
+              x: stops[i],
+              y: stops[i + 1],
+              radius: 9,
+              fill: 'white',
+              stroke: '#17182a',
+              strokeWidth: 4,
+            })
+          );
+        }
+        layer.add(frame);
+        frame.position(viewport.position());
+        function limitPan() {
+          const maxX = (streets.width() * map.scaleX() - w) / 2;
+          const maxY = (streets.height() * map.scaleY() - h) / 2;
+          map.x(Math.max(-maxX, Math.min(maxX, map.x())));
+          map.y(Math.max(-maxY, Math.min(maxY, map.y())));
+        }
+        map.on('dragmove', limitPan);
+        controls.innerHTML = `
+          <label><input id="clip" type="checkbox" checked> Clip</label>
+          <label>Zoom <input id="zoom" type="range" min="100" max="250" step="5" value="100"></label>
+          <output for="zoom">100%</output>`;
+        $('#clip').onchange = (event) => {
+          frame.visible(event.target.checked);
+          viewport.clipFunc(event.target.checked ? clip : null);
+        };
+        $('#zoom').oninput = (event) => {
+          const zoom = Number(event.target.value) / 100;
+          const ratio = zoom / map.scaleX();
+          map.position({ x: map.x() * ratio, y: map.y() * ratio });
+          map.scale({ x: zoom, y: zoom });
+          limitPan();
+          $('output').textContent = event.target.value + '%';
+        };
+      }
+
+      async function clocks(scene) {
+        const { layer, stage, w, h, compact, controller } = scene;
+        const { signal } = controller;
+        background(scene, '#f6bece');
+        function clock(name, x, y) {
+          label(layer, name, x - 140, y - 140, {
+            width: 280,
+            align: 'center',
+            fontStyle: 'bold',
+          });
+          const group = new Konva.Group({ x, y });
+          layer.add(group);
+          group.add(
+            new Konva.Rect({
+              x: -145,
+              y: -108,
+              width: 290,
+              height: 226,
+              fill: '#5946be',
+              cornerRadius: 25,
+            })
+          );
+          const dial = new Konva.Group({ y: -38 });
+          group.add(dial);
+          dial.add(new Konva.Circle({ radius: 53, fill: '#fbda54' }));
+          const hand = new Konva.Line({
+            points: [0, 0, 0, -42],
+            stroke: '#27234d',
+            strokeWidth: 6,
+            lineCap: 'round',
+          });
+          dial.add(hand);
+          const display = html(group, 'clock', '', {
+            width: 250,
+            x: -125,
+            y: 22,
+          });
+          function setTime(now) {
+            hand.rotation(now.getSeconds() * 6);
+            display.element().textContent = now.toTimeString().slice(0, 8);
+          }
+          return { group, display, setTime };
+        }
+        const dx = compact ? 0 : 178;
+        const dy = compact ? 150 : 0;
+        const live = clock('LIVE', w / 2 - dx, h / 2 - dy);
+        const still = clock('CACHED', w / 2 + dx, h / 2 + dy);
+        // Both DOM clocks keep running. Only the cached picture stays frozen.
+        const tick = () => {
+          const now = new Date();
+          live.setTime(now);
+          still.setTime(now);
+        };
+        tick();
+        const timer = setInterval(tick, 1000);
+        signal.addEventListener('abort', () => clearInterval(timer));
+        controls.innerHTML = `
+          <button id="capture">Capture again</button>
+          <label>Filter <select id="filter"><option>Grayscale</option><option>Invert</option>
+            <option>Sepia</option><option>Pixelate</option><option>None</option></select></label>`;
+        const capture = $('#capture');
+        const filter = $('#filter');
+        function applyFilter() {
+          still.group.filters(
+            filter.value === 'None' ? [] : [Konva.Filters[filter.value]]
+          );
+        }
+        filter.onchange = applyFilter;
+        async function freeze() {
+          capture.disabled = true;
+          await still.display.ready();
+          if (signal.aborted) return;
+          still.group.cache({ pixelRatio: 2 * stage.scaleX() });
+          applyFilter();
+          capture.disabled = false;
+        }
+        capture.onclick = () =>
+          freeze().catch((error) => {
+            if (!signal.aborted) {
+              capture.disabled = false;
+              notice('Capture failed. ' + error.message);
+            }
+          });
+        await freeze();
+      }
     </script>
   </body>
 </html>
