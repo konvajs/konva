@@ -2701,13 +2701,6 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     if (!elem) {
       return;
     }
-    if (elem.dragStatus === 'ready') {
-      // it never fired dragstart, so it ends without dragend. The pointer
-      // release still must not click
-      this.getStage()?._cancelClick(elem.pointerId, elem.pointerEventType);
-    } else {
-      elem.dragStatus = 'stopped';
-    }
     DD._endDragBefore(evt, undefined, elem);
     DD._endDragAfter(evt, elem);
   }
