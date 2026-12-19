@@ -629,6 +629,29 @@ describe('Tween', function () {
     tween.destroy();
   });
 
+  it('tweens position and size through x, y, width and height', function () {
+    const rect = new Konva.Rect({ x: 20, y: 10, width: 80, height: 40 });
+    new Konva.Layer().add(rect);
+    const tween = new Konva.Tween({
+      node: rect,
+      duration: 1,
+      position: { x: 100, y: 50 },
+      size: { width: 160, height: 80 },
+    });
+
+    tween.seek(0.5);
+    assert.deepEqual(rect.position(), { x: 60, y: 30 });
+    assert.deepEqual(rect.size(), { width: 120, height: 60 });
+    tween.finish();
+    assert.deepEqual(rect.getAttrs(), {
+      x: 100,
+      y: 50,
+      width: 160,
+      height: 80,
+    });
+    tween.destroy();
+  });
+
   it('tweening an array attribute the node does not have yet starts from zeros', function () {
     var stage = addStage();
     var layer = new Konva.Layer();

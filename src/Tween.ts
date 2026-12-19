@@ -359,6 +359,16 @@ export class Tween {
     // a component attribute ({x, y} of scale, offset, a gradient point...)
     // is tweened through its components: scale -> scaleX, scaleY
     if (Util._isPlainObject(end)) {
+      // position and size use the node's own attributes without a prefix
+      if (key === 'position' || key === 'size') {
+        const keys = key === 'position' ? ['x', 'y'] : ['width', 'height'];
+        for (const component of keys) {
+          if (component in end) {
+            this._addAttr(component, end[component], displaced);
+          }
+        }
+        return;
+      }
       for (const component in end) {
         this._addAttr(
           key + Util._capitalize(component),
