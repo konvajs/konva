@@ -752,36 +752,36 @@ export const getQuadraticArcLength = (xs: number[], ys: number[], t = 1) => {
 export const t2length = (
   length: number,
   totalLength: number,
-  func: (t: number) => number
+  lengthAt: (t: number) => number
 ): number => {
-  let error = 1;
+  if (length <= 0) return 0;
+  if (length >= totalLength) return 1;
+
+  // Scale the error to the nearer end so short steps survive on long curves.
+  const tolerance = Math.max(
+    1e-9 * Math.min(length, totalLength - length),
+    Number.EPSILON * length
+  );
+  let low = 0;
+  let high = 1;
   let t = length / totalLength;
-  let step = (length - func(t)) / totalLength;
+  let prevT = t < 0.5 ? 0 : 1;
+  let prevLength = prevT * totalLength;
 
-  let numIterations = 0;
-  while (error > 0.001) {
-    const increasedTLength = func(t + step);
-    const increasedTError = Math.abs(length - increasedTLength) / totalLength;
-    if (increasedTError < error) {
-      error = increasedTError;
-      t += step;
-    } else {
-      const decreasedTLength = func(t - step);
-      const decreasedTError = Math.abs(length - decreasedTLength) / totalLength;
-      if (decreasedTError < error) {
-        error = decreasedTError;
-        t -= step;
-      } else {
-        step /= 2;
-      }
-    }
+  for (let i = 0; i < 64; i++) {
+    const current = lengthAt(t);
+    const error = current - length;
+    if (Math.abs(error) <= tolerance) return t;
+    if (error < 0) low = t;
+    else high = t;
 
-    numIterations++;
-    if (numIterations > 500) {
-      break;
-    }
+    // Try a secant step. Bisect if the curve stalls or the step leaves the bracket.
+    const next = t - (error / (current - prevLength)) * (t - prevT);
+    if (next === t) return t;
+    prevT = t;
+    prevLength = current;
+    t = next > low && next < high ? next : (low + high) / 2;
   }
-
   return t;
 };
 
