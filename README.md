@@ -196,8 +196,11 @@ For each feature or bug fix, write a failing test first, implement the behavior,
 
 # Pull Requests
 
-I'd be happy to review any pull requests that may better the Konva project,
-in particular if you have a bug fix, enhancement, or a new shape (see `src/shapes` for examples). Before doing so, please first make sure that all of the tests pass (`npm run test`).
+For changes to Konva's behavior, **link to the affected product, company, or project** and explain what happened there. You can also link to the original user report. For private work, describe the product and your role.
+
+A test or demo alone doesn't establish user impact. We may close PRs without that context before reviewing the code.
+
+For new shapes or APIs, please discuss the use case in an issue first. Before submitting, make sure `npm run test` passes.
 
 ## Contributors
 

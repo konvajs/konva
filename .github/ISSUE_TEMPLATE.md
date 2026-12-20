@@ -1,7 +1,9 @@
-Thank you for submitting an issue!
+<!-- Search existing issues first. For usage questions, try https://stackoverflow.com/questions/tagged/konvajs. -->
 
-Please make sure to check current open and closed issues to see if your question has been asked or answered before.
-If you have just a question (not a bug or a feature request) it is better to ask it in [Stackoverflow](http://stackoverflow.com/questions/tagged/konvajs).
+## Which product, company, or project is affected?
 
-If you have a bug, please, try to create a reproducible example with jsfiddle (or any similar service).
-You can use [this JSBIN](https://jsbin.com/necojavuma/edit?js,output) as a template.
+<!-- Share a link and describe what you were trying to do. For private work, describe the product without naming it. -->
+
+## What happened, and what did you expect?
+
+<!-- For bugs, include steps or a small demo. You can start with https://jsbin.com/necojavuma/edit?js,output. -->
