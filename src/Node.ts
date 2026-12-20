@@ -1090,7 +1090,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    */
   remove() {
     this._endDrags();
-    this._remove();
+    // Finish reindexing siblings before any DOM disconnect callbacks run.
+    Node._updateBatch(() => this._remove());
     return this;
   }
   _endDrags() {
@@ -1670,8 +1671,11 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   moveTo(newContainer: any) {
     // do nothing if new container is already parent
     if (this.getParent() !== newContainer) {
-      this._remove();
-      newContainer.add(this);
+      // The intermediate detachment must not unmount live descendants.
+      Node._updateBatch(() => {
+        this._remove();
+        newContainer.add(this);
+      });
     }
     return this;
   }

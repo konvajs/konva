@@ -22,7 +22,10 @@ import { Tween, Easings } from './Tween.ts';
 import { Context } from './Context.ts';
 import { Canvas } from './Canvas.ts';
 
-export const Konva = Util._assign(Global, {
+// Opt-in modules extend the same object that _registerNode updates at runtime.
+export interface KonvaExtensions {}
+
+export const Konva = Util._assign(Global as typeof Global & KonvaExtensions, {
   /**
    * Defer automatic Konva.Transformer updates across many synchronous node changes
    * and run them once when the returned function is called.

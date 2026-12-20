@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## Unreleased
+
+- Added experimental `Konva.Html` for rendering live DOM elements in browsers with HTML-in-Canvas. Import `konva/lib/shapes/Html` to register it.
+
 ## 10.14.0 (2026-12-09)
 
 ### Changed

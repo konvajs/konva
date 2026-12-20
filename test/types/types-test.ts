@@ -2,6 +2,7 @@
 // Node configs have an index signature, so a config literal never fails to
 // type-check; the checks below go through the accessors where it matters
 import Konva from '../../src/index.ts';
+import '../../src/shapes/Html.ts';
 import type { GetClientRectConfig } from '../../src/Node.ts';
 import { Canvas as NapiCanvas, Image as NapiImage } from '@napi-rs/canvas';
 
@@ -171,3 +172,12 @@ line.points(undefined);
 stage.container(null);
 // @ts-expect-error there is nothing to attach the stage content to
 stage.container(undefined);
+
+// Html takes a DOM element and a boolean `interactive`
+const htmlConfig: Konva.HtmlConfig = { element: document.createElement('div') };
+const html = new Konva.Html(htmlConfig);
+const htmlElement: HTMLElement | undefined = html.element();
+const htmlReady: Promise<void> = html.ready();
+const interactiveHtml: Konva.Html = html.interactive(true);
+// @ts-expect-error interactive accepts a boolean only
+html.interactive('yes');

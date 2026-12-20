@@ -306,7 +306,10 @@ export abstract class Container<
   }
   _clearCaches() {
     super._clearCaches();
-    this.children.forEach((child) => child._clearCaches());
+    // A live descendant can change its siblings when it connects.
+    Node._updateBatch(() => {
+      this.children.forEach((child) => child._clearCaches());
+    });
   }
   _clearSelfAndDescendantCache(attr?: string) {
     // Perf: an absoluteTransform cascade is an update batch, so a listener on

@@ -30,10 +30,36 @@ const BEFORE_DRAW = 'beforeDraw',
 // the shape drawn at a pixel of the hit graph: an opaque pixel, or an edge
 // pixel that the shape covers by at least half, so that its colour read back
 // premultiplied still rounds to the key of the shape (see getHitColorKey)
-function getHitShape(data: Uint8ClampedArray, i: number) {
+export function getHitShape(data: Uint8ClampedArray, i: number) {
   return data[i + 3] >= 128
     ? shapes[Util.getHitColorKey(data[i], data[i + 1], data[i + 2])]
     : undefined;
+}
+
+// A point query and the HTML input mask must break ties in the same order.
+export function getHitRing(
+  data: Uint8ClampedArray,
+  center: number,
+  width: number,
+  d: number,
+  previousMax: number
+) {
+  let max = 0;
+  for (let y = -d; y <= d; y++) {
+    // whole top and bottom rows, only the two side pixels of the others
+    const step = Math.abs(y) === d ? 1 : d * 2;
+    for (let x = -d; x <= d; x += step) {
+      const i = center + (y * width + x) * 4;
+      const shape = getHitShape(data, i);
+      if (shape) {
+        return { shape };
+      }
+      max = Math.max(max, data[i + 3]);
+    }
+  }
+  // An opaque unresolved pixel contains mixed colors. Otherwise, stop
+  // when the alpha stops rising instead of picking an unrelated shape.
+  return max === 255 || max > previousMax ? { max } : {};
 }
 
 /**
@@ -123,6 +149,7 @@ export class Layer extends Container<Group | Shape> {
   clear(bounds?: IRect) {
     this.getContext().clear(bounds);
     this.getHitCanvas().getContext().clear(bounds);
+    this.getStage()?._htmlInput?.update();
     return this;
   }
   private _syncCanvasOrder() {
@@ -274,6 +301,7 @@ export class Layer extends Container<Group | Shape> {
       Util.requestAnimFrame(() => {
         // skipped when a draw() or a stage resize drew the layer since
         if (this._waitingForDraw) {
+          this.getStage()?._htmlInput?.defer();
           this.draw();
         }
       }, this.getStage()?._getOwnerWindow());
@@ -301,6 +329,11 @@ export class Layer extends Container<Group | Shape> {
         this._waitingForDraw = false;
         this._hitGraphStale = true;
         this.drawScene();
+        const input = this.getStage()?._htmlInput;
+        if (input) {
+          input.defer();
+          this.drawHit();
+        }
       }
     });
   }
@@ -355,23 +388,15 @@ export class Layer extends Container<Group | Shape> {
         size = r * 2 + 1;
         data = read(r);
       }
-      let max = 0;
-      for (let y = -d; y <= d; y++) {
-        // whole top and bottom rows, only the two side pixels of the others
-        const step = Math.abs(y) === d ? 1 : d * 2;
-        for (let x = -d; x <= d; x += step) {
-          const i = ((y + r) * size + x + r) * 4;
-          const shape = getHitShape(data, i);
-          if (shape) {
-            return shape;
-          }
-          max = Math.max(max, data[i + 3]);
-        }
-      }
-      // 255 here is a mixed pixel, as an opaque one resolved above
-      if (max <= previousMax && max !== 255) {
-        return null;
-      }
+      const { shape, max } = getHitRing(
+        data,
+        (r * size + r) * 4,
+        size,
+        d,
+        previousMax
+      );
+      if (shape) return shape;
+      if (max === undefined) return null;
       previousMax = max;
     }
     return null;
@@ -460,6 +485,7 @@ export class Layer extends Container<Group | Shape> {
     }
 
     Container.prototype.drawHit.call(this, canvas, top);
+    if (!can && !top) this.getStage()?._htmlInput?.update();
     return this;
   }
   /**
