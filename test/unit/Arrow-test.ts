@@ -348,6 +348,46 @@ describe('Arrow bounds', function () {
     }
   });
 
+  it('reversing a tension curve keeps the head aligned with the same endpoint', function () {
+    const arrow = new Konva.Arrow({
+      points: [0, 0, 100, 100, 200, 0],
+      tension: 1,
+      pointerLength: 12,
+      pointerAtBeginning: true,
+      pointerAtEnding: false,
+    });
+    try {
+      const beginning = arrow._getPointerAngle(true);
+      const bounds = arrow.getSelfRect();
+      arrow.points([200, 0, 100, 100, 0, 0]);
+      arrow.pointerAtBeginning(false).pointerAtEnding(true);
+      assert.equal(beginning, arrow._getPointerAngle(false));
+      assertAlmostDeepEqual(bounds, arrow.getSelfRect());
+    } finally {
+      arrow.destroy();
+    }
+  });
+
+  it('a short first quadratic segment keeps the head on its outgoing direction', function () {
+    const arrow = new Konva.Arrow({
+      points: [101, 100, 100, 100, 0, 0],
+      tension: 0.5,
+      pointerAtBeginning: true,
+      pointerAtEnding: false,
+      pointerLength: 30,
+      fill: 'red',
+    });
+    const stage = addStage(),
+      layer = new Konva.Layer();
+    stage.add(layer);
+    layer.add(arrow);
+    layer.draw();
+    assert.deepEqual(
+      Array.from(layer.getContext().getImageData(80, 100, 1, 1).data),
+      [255, 0, 0, 255]
+    );
+  });
+
   it('a short final quadratic segment keeps the head on its incoming direction', function () {
     const arrow = new Konva.Arrow({
       points: [0, 0, 100, 100, 101, 100],

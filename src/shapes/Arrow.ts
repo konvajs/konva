@@ -93,22 +93,28 @@ export class Arrow extends Line<ArrowConfig> {
       ey = atBeginning ? points[1] : points[n - 1];
     let dx = 0,
       dy = 0;
-    if (fromTension && atBeginning) {
+    if (fromTension && atBeginning && this.closed()) {
       dx = ex - (tp[0] + tp[2]) / 2;
       dy = ey - (tp[1] + tp[3]) / 2;
     } else if (fromTension) {
-      const x = tp[tp.length - 4],
-        y = tp[tp.length - 3];
-      const controlX = tp[tp.length - 2],
-        controlY = tp[tp.length - 1];
-      const lastLength = Path.calcLength(x, y, 'Q', [
+      // Read the first quadratic backwards so both heads use the same
+      // pointer-length adjustment relative to the tip.
+      const start = atBeginning ? 2 : tp.length - 4;
+      const control = atBeginning ? 0 : tp.length - 2;
+      const x = tp[start],
+        y = tp[start + 1];
+      const controlX = tp[control],
+        controlY = tp[control + 1];
+      const segmentLength = Path.calcLength(x, y, 'Q', [
         controlX,
         controlY,
         ex,
         ey,
       ]);
       const previous = Path.getPointOnQuadraticBezier(
-        lastLength ? Math.max(0, 1 - this.pointerLength() / lastLength) : 0,
+        segmentLength
+          ? Math.max(0, 1 - this.pointerLength() / segmentLength)
+          : 0,
         x,
         y,
         controlX,
