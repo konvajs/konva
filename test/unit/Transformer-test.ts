@@ -6548,4 +6548,46 @@ describe('Transformer', function () {
     group.clearCache();
     assert.deepEqual(tr.size(), { width: 90, height: 90 });
   });
+
+  it('destroy while transforming fires transformend on the nodes', async function () {
+    const stage = addStage();
+    const shapeLayer = new Konva.Layer();
+    const trLayer = new Konva.Layer();
+    stage.add(shapeLayer, trLayer);
+
+    const rect = new Konva.Rect({
+      x: 60,
+      y: 60,
+      width: 100,
+      height: 80,
+      fill: 'red',
+    });
+    shapeLayer.add(rect);
+
+    const tr = new Konva.Transformer({ nodes: [rect] });
+    trLayer.add(tr);
+    stage.draw();
+
+    const events: string[] = [];
+    tr.on('transformend', (e) => events.push(`tr:${e.target === rect}`));
+    rect.on('transformend', () => events.push('rect'));
+
+    const anchor = tr.findOne('.bottom-right')!;
+    anchor.fire('mouseenter');
+    simulateMouseDown(tr, anchor.getAbsolutePosition());
+    anchor.fire('mouseout');
+    simulateMouseMove(tr, { x: 260, y: 220 });
+    await nextFrame();
+
+    tr.destroy();
+    await nextFrame();
+
+    assert.equal(Konva.Transformer.isTransforming(), false);
+    assert.deepEqual(events, ['tr:true', 'rect']);
+    if (!isNode) {
+      assert.equal(stage.content.style.cursor, '');
+    }
+    // the hit graph of the shape's layer is redrawn at the resized bounds
+    assert.strictEqual(shapeLayer.getIntersection({ x: 220, y: 180 }), rect);
+  });
 });
