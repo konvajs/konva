@@ -6019,6 +6019,70 @@ describe('Transformer', function () {
     assert.equal(anchor.getAbsolutePosition().x, 240);
   });
 
+  it('touchstart grabs an anchor with a finger missing from touches', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var rect = new Konva.Rect({
+      x: 50,
+      y: 50,
+      width: 100,
+      height: 100,
+      fill: 'red',
+    });
+    layer.add(rect);
+    var tr = new Konva.Transformer({ nodes: [rect] });
+    layer.add(tr);
+    layer.draw();
+
+    // the new finger is reported only in changedTouches
+    var grabbing = { x: 150, y: 150, id: 1 };
+    simulateTouchStart(stage, [], [grabbing]);
+    assert.equal(tr.isTransforming(), true);
+
+    grabbing = { x: 170, y: 170, id: 1 };
+    tr._handleMouseMove(touchEvent(stage, 'touchmove', [grabbing]));
+    assert.closeTo(rect.width() * rect.scaleX(), 120, 0.001);
+    assert.closeTo(rect.height() * rect.scaleY(), 120, 0.001);
+
+    tr._handleMouseUp(touchEvent(stage, 'touchend', [], [grabbing]));
+    assert.equal(tr.isTransforming(), false);
+    simulateTouchEnd(stage, [], [grabbing]);
+  });
+
+  it('an anchor press without a stage pointer does not start a transform', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var rect = new Konva.Rect({
+      x: 50,
+      y: 50,
+      width: 100,
+      height: 100,
+      fill: 'red',
+    });
+    layer.add(rect);
+    var tr = new Konva.Transformer({ nodes: [rect] });
+    layer.add(tr);
+    layer.draw();
+
+    var transformstart = 0;
+    rect.on('transformstart', () => transformstart++);
+
+    // fired by the app before the stage has seen any pointer
+    tr.findOne('.bottom-right')!.fire('mousedown', {
+      evt: { button: 0 } as MouseEvent,
+    });
+    assert.equal(tr.isTransforming(), false);
+    assert.equal(transformstart, 0);
+
+    // the anchor still works for the next real press
+    simulateMouseDown(tr, { x: 150, y: 150 });
+    assert.equal(tr.isTransforming(), true);
+    simulateMouseUp(tr, { x: 150, y: 150 });
+    assert.equal(tr.isTransforming(), false);
+  });
+
   it('transform follows the finger that grabbed the anchor', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
