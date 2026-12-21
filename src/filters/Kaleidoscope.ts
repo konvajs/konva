@@ -48,8 +48,14 @@ const ToPolar = function (src, dst, opt) {
     const sin = Math.sin(theta * conversion);
     const cos = Math.cos(theta * conversion);
     for (let radius = 0; radius < rSize; radius += 1) {
-      x = Math.floor(xMid + ((rMax * radius) / rSize) * cos);
-      y = Math.floor(yMid + ((rMax * radius) / rSize) * sin);
+      x = Math.min(
+        xSize - 1,
+        Math.max(0, Math.floor(xMid + ((rMax * radius) / rSize) * cos))
+      );
+      y = Math.min(
+        ySize - 1,
+        Math.max(0, Math.floor(yMid + ((rMax * radius) / rSize) * sin))
+      );
       let i = (y * xSize + x) * 4;
       const r = srcPixels[i + 0];
       const g = srcPixels[i + 1];
@@ -119,8 +125,8 @@ const FromPolar = function (src, dst, opt) {
       let theta =
         ((Math.atan2(dy, dx) * 180) / Math.PI + 360 + phaseShift) % 360;
       theta = (theta * tSize) / 360;
-      x1 = Math.floor(theta);
-      y1 = Math.floor(radius);
+      x1 = Math.min(tSize - 1, Math.floor(theta));
+      y1 = Math.min(rSize - 1, Math.floor(radius));
       let i = (y1 * xSize + x1) * 4;
       const r = srcPixels[i + 0];
       const g = srcPixels[i + 1];
@@ -174,34 +180,28 @@ export const Kaleidoscope: Filter = function (imageData) {
   });
 
   // Each fold halves the section width, which must stay greater than 8 pixels.
-  const power = Math.min(requestedPower, Math.ceil(Math.log2(xSize / 8)) - 1);
+  const maxPower = Math.max(0, Math.ceil(Math.log2(xSize / 8)) - 1);
+  const power = Math.min(requestedPower, maxPower);
   const minSectionSize = Math.ceil(xSize / 2 ** power);
   let sectionSize = minSectionSize;
 
-  // Copy the offset region to 0
-  // Depending on the size of filter and location of the offset we may need
-  // to copy the section backwards to prevent it from rewriting itself
-  let xStart = 0,
-    xEnd = sectionSize,
-    xDelta = 1;
-  if (offset + minSectionSize > xSize) {
-    xStart = sectionSize;
-    xEnd = 0;
-    xDelta = -1;
-  }
-  for (y = 0; y < ySize; y += 1) {
-    for (x = xStart; x !== xEnd; x += xDelta) {
-      xoff = Math.round(x + offset) % xSize;
-      srcPos = (xSize * y + xoff) * 4;
-      r = scratchData.data[srcPos + 0];
-      g = scratchData.data[srcPos + 1];
-      b = scratchData.data[srcPos + 2];
-      a = scratchData.data[srcPos + 3];
-      dstPos = (xSize * y + x) * 4;
-      scratchData.data[dstPos + 0] = r;
-      scratchData.data[dstPos + 1] = g;
-      scratchData.data[dstPos + 2] = b;
-      scratchData.data[dstPos + 3] = a;
+  // Copy the offset region to 0 without overwriting unread source pixels.
+  if (offset > 0) {
+    const rowBuffer = new Uint8ClampedArray(xSize * 4);
+    for (y = 0; y < ySize; y += 1) {
+      const rowOffset = xSize * y * 4;
+      rowBuffer.set(
+        scratchData.data.subarray(rowOffset, rowOffset + xSize * 4)
+      );
+      for (x = 0; x < sectionSize; x += 1) {
+        xoff = (x + offset) % xSize;
+        srcPos = xoff * 4;
+        dstPos = rowOffset + x * 4;
+        scratchData.data[dstPos + 0] = rowBuffer[srcPos + 0];
+        scratchData.data[dstPos + 1] = rowBuffer[srcPos + 1];
+        scratchData.data[dstPos + 2] = rowBuffer[srcPos + 2];
+        scratchData.data[dstPos + 3] = rowBuffer[srcPos + 3];
+      }
     }
   }
 

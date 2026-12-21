@@ -832,6 +832,35 @@ describe('Filter', function () {
     }
   });
 
+  it('Kaleidoscope keeps small opaque images opaque and in bounds', function () {
+    const rect = new Konva.Rect({
+      kaleidoscopePower: 2,
+      kaleidoscopeAngle: 45,
+    });
+    try {
+      for (const [width, height] of [
+        [1, 1],
+        [4, 4],
+        [8, 2],
+        [8, 8],
+        [16, 16],
+        [32, 32],
+      ]) {
+        const data = pixels([200, 100, 50, 255], width, height);
+        Konva.Filters.Kaleidoscope.call(rect, data);
+        for (let i = 0; i < data.data.length; i += 4) {
+          assert.deepEqual(
+            Array.from(data.data.slice(i, i + 4)),
+            [200, 100, 50, 255],
+            `pixel ${i / 4} for ${width}x${height}`
+          );
+        }
+      }
+    } finally {
+      rect.destroy();
+    }
+  });
+
   it('Emboss processes borders and one-pixel images', function () {
     const rect = new Konva.Rect();
     try {
