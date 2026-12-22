@@ -1582,6 +1582,18 @@ describe('Container', function () {
     assert.deepEqual(foundBlank, []);
   });
 
+  it('a selector with an empty id matches nothing', function () {
+    var group = new Konva.Group();
+    var rect = new Konva.Rect({ id: 'a' });
+    var circle = new Konva.Circle();
+    group.add(rect, circle);
+
+    assert.deepEqual(group.find('#'), []);
+    assert.equal(group.findOne('#'), undefined);
+    assert.deepEqual(group.find('#,#a'), [rect]);
+    assert.deepEqual(circle.findAncestors('#', true), []);
+  });
+
   // ======================================================
   it('add layer then shape', function () {
     var stage = addStage();

@@ -238,7 +238,10 @@ export function _parseSelector(selector: string | Function): SelectorMatch {
       Util.warn('Konva is awesome, right?');
     }
     if (sel.charAt(0) === '#') {
-      ids.push(sel.slice(1));
+      // id is '' on nodes without one, so a bare '#' must not collect it
+      if (sel.length > 1) {
+        ids.push(sel.slice(1));
+      }
     } else if (sel.charAt(0) === '.') {
       names.push(sel.slice(1));
     } else {
