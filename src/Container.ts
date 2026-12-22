@@ -447,6 +447,7 @@ export abstract class Container<
       const rect = child.getClientRect({
         relativeTo: measureTransformed ? relativeTo : this,
         _forDrawing: config._forDrawing,
+        _exported: config._exported,
         skipShadow: config.skipShadow,
         skipStroke: config.skipStroke,
       });
