@@ -6,6 +6,7 @@ import type { GetClientRectConfig, NodeConfig } from './Node.ts';
 import { Node, _parseSelector } from './Node.ts';
 import type { Shape } from './Shape.ts';
 import type { GetSet, IRect } from './types.ts';
+import { Util } from './Util.ts';
 import { getNumberValidator } from './Validators.ts';
 
 export type ClipFuncOutput =
@@ -109,6 +110,12 @@ export abstract class Container<
     });
   }
   abstract _validateAdd(node: Node): void;
+  // a cycle in the tree would make every recursive walk overflow the stack
+  _validateNotAncestor(node: Node) {
+    if (node === this || node.isAncestorOf(this)) {
+      Util.throw('You may not add a node to itself or to its descendant.');
+    }
+  }
   /**
    * add a child and children into container
    * @name Konva.Container#add
@@ -129,6 +136,7 @@ export abstract class Container<
       return this;
     }
     const child = children[0];
+    this._validateNotAncestor(child);
     if (child.getParent()) {
       child.moveTo(this);
       return this;

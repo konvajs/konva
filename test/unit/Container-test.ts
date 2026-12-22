@@ -2912,4 +2912,42 @@ describe('Container', function () {
 
     assert.deepEqual(group.getChildren(), [saved]);
   });
+
+  it('add throws for the container itself or its ancestor and keeps the tree', function () {
+    const layer = new Konva.Layer();
+    const outer = new Konva.Group();
+    const inner = new Konva.Group();
+    layer.add(outer);
+    outer.add(inner);
+
+    assert.throws(() => inner.add(outer), 'to itself or to its descendant');
+    assert.throws(() => outer.add(outer), 'to itself or to its descendant');
+
+    assert.deepEqual(layer.getChildren(), [outer]);
+    assert.deepEqual(outer.getChildren(), [inner]);
+    assert.deepEqual(inner.getChildren(), []);
+    assert.equal(outer.getParent(), layer);
+
+    // the same for a root that has no parent
+    outer.remove();
+    assert.throws(() => inner.add(outer), 'to itself or to its descendant');
+    assert.isNull(outer.getParent());
+    assert.deepEqual(inner.getChildren(), []);
+  });
+
+  it('moveTo throws for the node itself or its descendant and keeps the tree', function () {
+    const layer = new Konva.Layer();
+    const outer = new Konva.Group();
+    const inner = new Konva.Group();
+    layer.add(outer);
+    outer.add(inner);
+
+    assert.throws(() => outer.moveTo(inner), 'to itself or to its descendant');
+    assert.throws(() => outer.moveTo(outer), 'to itself or to its descendant');
+
+    assert.deepEqual(layer.getChildren(), [outer]);
+    assert.deepEqual(outer.getChildren(), [inner]);
+    assert.deepEqual(inner.getChildren(), []);
+    assert.equal(outer.getParent(), layer);
+  });
 });

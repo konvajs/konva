@@ -1670,6 +1670,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   moveTo(newContainer: any) {
     // do nothing if new container is already parent
     if (this.getParent() !== newContainer) {
+      // check before _remove(), so a rejected move keeps the tree as it was
+      newContainer._validateNotAncestor(this);
       this._remove();
       newContainer.add(this);
     }
