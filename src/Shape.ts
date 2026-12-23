@@ -602,8 +602,12 @@ export class Shape<
     }
 
     const applyStroke = !config.skipStroke && this.hasStroke();
+    // Text and TextPath stroke glyphs instead of the current path.
+    const padStroke =
+      forDrawing ||
+      (config._includeStrokePadding && this._strokeFunc === _strokeFunc);
     const strokeWidth = applyStroke
-      ? forDrawing
+      ? padStroke
         ? this._getStrokePadding() * 2
         : this.strokeWidth()
       : 0;
@@ -667,9 +671,11 @@ export class Shape<
     if (!skipTransform) {
       const transformed = this._transformedRect(rect, relativeTo);
       if (collapsedStroke) {
+        // A path collapsed onto a line has no miter tips.
+        const halfStroke = this.strokeWidth() / 2;
         const [a, b, c, d] = collapsedStroke.getMatrix();
-        const x = (strokeWidth * Math.hypot(a, c)) / 2;
-        const y = (strokeWidth * Math.hypot(b, d)) / 2;
+        const x = halfStroke * Math.hypot(a, c);
+        const y = halfStroke * Math.hypot(b, d);
         transformed.x -= x;
         transformed.y -= y;
         transformed.width += x * 2;

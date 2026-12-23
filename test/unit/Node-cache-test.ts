@@ -13,9 +13,99 @@ import {
   collectCanvasAllocations,
 } from './test-utils.ts';
 
+function inkBounds(canvas: HTMLCanvasElement) {
+  const { width, height } = canvas;
+  const { data } = canvas.getContext('2d')!.getImageData(0, 0, width, height);
+  let left = width,
+    top = height,
+    right = -1,
+    bottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3]) {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+      }
+    }
+  }
+  assert.isAtLeast(right, 0, 'expected visible ink');
+  return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+}
+
 describe('Caching', function () {
+  const stroke = { stroke: 'black', strokeWidth: 8 };
+  const line = { ...stroke, points: [0, 0, 80, 10, 0, 20] };
+  for (const [name, create] of Object.entries({
+    Line: () => new Konva.Line(line),
+    'closed Line': () => new Konva.Line({ ...line, closed: true }),
+    Star: () =>
+      new Konva.Star({
+        ...stroke,
+        numPoints: 5,
+        innerRadius: 16,
+        outerRadius: 50,
+      }),
+    Arrow: () =>
+      new Konva.Arrow({
+        ...stroke,
+        points: [0, 0, 80, 0],
+        pointerLength: 30,
+        pointerWidth: 10,
+      }),
+    Path: () => new Konva.Path({ ...stroke, data: 'M0 0 L80 10 L0 20' }),
+    Arc: () =>
+      new Konva.Arc({ ...stroke, innerRadius: 0, outerRadius: 60, angle: 20 }),
+    RegularPolygon: () =>
+      new Konva.RegularPolygon({ ...stroke, sides: 3, radius: 50 }),
+    'nested Group': () =>
+      new Konva.Group().add(
+        new Konva.Group({ x: 10 }).add(new Konva.Line(line))
+      ),
+    'raised miterLimit': () =>
+      new Konva.Line({
+        ...stroke,
+        points: [0, 0, 80, 6, 0, 12],
+        miterLimit: 16,
+      }),
+    'low miterLimit': () => new Konva.Line({ ...line, miterLimit: 2 }),
+    'round join': () => new Konva.Line({ ...line, lineJoin: 'round' }),
+  })) {
+    it(`preserves stroke joins on export and cache for ${name}`, function () {
+      const stage = addStage({ width: 300, height: 220 });
+      const layer = new Konva.Layer();
+      layer.getCanvas().setPixelRatio(1);
+      const node = create().position({ x: 120, y: 110 });
+      stage.add(layer.add(node));
+      layer.drawScene();
+      const direct = inkBounds(layer.getNativeCanvasElement());
+
+      const exported = inkBounds(node.toCanvas({ pixelRatio: 1 }));
+      assert.deepEqual(
+        [exported.width, exported.height],
+        [direct.width, direct.height]
+      );
+
+      node.cache({ pixelRatio: 1 });
+      assert.isTrue(node.isCached());
+      layer.drawScene();
+      assert.deepEqual(inkBounds(layer.getNativeCanvasElement()), direct);
+    });
+  }
+
+  it('keeps miter padding out of layout bounds', function () {
+    const node = new Konva.Line(line);
+    const bounds = { x: -4, y: -4, width: 88, height: 28 };
+    assert.deepEqual(node.getClientRect(), bounds);
+    node.cache();
+    assert.deepEqual(node.getClientRect(), bounds);
+    node.destroy();
+  });
+
   it('preserves default cache and export sizes for ordinary styled shapes', function () {
     for (const [node, width, height] of [
+      [new Konva.Line({ ...line, lineJoin: 'round' }), 88, 28],
       [
         new Konva.Rect({
           width: 100,

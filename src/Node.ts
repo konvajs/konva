@@ -298,6 +298,9 @@ export interface KonvaEventObject<EventType, This = Node> {
 export interface GetClientRectConfig {
   // Internal: conservative painted bounds for live isolation.
   _forDrawing?: boolean;
+  // Cache and export need room for path joins while retaining normal
+  // transform, text and shadow bounds.
+  _includeStrokePadding?: boolean;
   skipTransform?: boolean;
   skipShadow?: boolean;
   skipStroke?: boolean;
@@ -571,6 +574,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       const wasUnderCache = this._isUnderCache;
       this._isUnderCache = true;
       rect = this.getClientRect({
+        _includeStrokePadding: true,
         skipTransform: true,
         relativeTo: this.getParent() || undefined,
       });
@@ -2090,7 +2094,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       !config.width ||
       !config.height;
     const box = needsBox
-      ? this.getClientRect()
+      ? this.getClientRect({ _includeStrokePadding: true })
       : { x: 0, y: 0, width: 0, height: 0 };
     if (!isFinite(box.x + box.y + box.width + box.height)) {
       Util.error(
