@@ -196,9 +196,9 @@ For each feature or bug fix, write a failing test first, implement the behavior,
 
 # Pull Requests
 
-For changes to Konva's behavior, **link to the affected product, company, or project** and explain what happened there. You can also link to the original user report. For private work, describe the product and your role.
+Konva broke in your app? Send a PR and one sentence about what happened.
 
-A test or demo alone doesn't establish user impact. We may close PRs without that context before reviewing the code.
+Your agent found a bug nobody has ever hit? Congratulations to both of you. We'll probably close it.
 
 For new shapes or APIs, please discuss the use case in an issue first. Before submitting, make sure `npm run test` passes.
 
