@@ -2464,6 +2464,66 @@ describe('Text layout', function () {
     }
   });
 
+  // the ends of the underline and of the line-through of every line
+  function decorationWidths(config) {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const text = new Konva.Text({
+      fontSize: 20,
+      fontFamily: 'Arial',
+      align: 'justify',
+      textDecoration: 'underline line-through',
+      ...config,
+    });
+    layer.add(text);
+    layer.draw();
+    const widths = layer
+      .getContext()
+      .getTrace(false, true)
+      .split(';')
+      .filter((call) => call.startsWith('lineTo('))
+      .map((call) => parseFloat(call.slice('lineTo('.length)));
+    return {
+      widths,
+      lines: text.textArr.map((line) => Math.round(line.width)),
+    };
+  }
+
+  it('decoration of a justified line with one word ends with the word', function () {
+    const { widths, lines } = decorationWidths({
+      text: 'internationalization of a page',
+      width: 180,
+    });
+    assert.equal(lines.length, 2);
+    assert.isBelow(lines[0], 175);
+    assert.deepEqual(widths, [lines[0], lines[0], lines[1], lines[1]]);
+  });
+
+  it('decoration of a stretched justified line fills the width', function () {
+    const { widths, lines } = decorationWidths({
+      text: 'one two three four five',
+      width: 120,
+      padding: 5,
+    });
+    assert.equal(lines.length, 3);
+    assert.deepEqual(widths, [110, 110, 110, 110, lines[2], lines[2]]);
+  });
+
+  it('decoration of justified rtl text ends with the text', function () {
+    const { widths, lines } = decorationWidths({
+      text: 'one two three four five',
+      width: 120,
+      direction: 'rtl',
+    });
+    assert.isAbove(lines.length, 1);
+    assert.isBelow(lines[0], 119);
+    assert.deepEqual(
+      widths,
+      lines.flatMap((width) => [width, width])
+    );
+  });
+
   it('CRLF line endings lay out like LF', function () {
     const lf = new Konva.Text({ text: 'hello world\nfoo', fontSize: 20 });
     const crlf = new Konva.Text({ text: 'hello world\r\nfoo', fontSize: 20 });

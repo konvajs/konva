@@ -329,7 +329,15 @@ export class Text extends Shape<TextConfig> {
       const obj = textArr[n],
         text = obj.text,
         width = obj.width,
-        lastLine = obj.lastInParagraph;
+        lastLine = obj.lastInParagraph,
+        spacesNumber = text.split(' ').length - 1,
+        // a line without spaces and RTL text are not stretched
+        justified =
+          align === JUSTIFY &&
+          !lastLine &&
+          spacesNumber > 0 &&
+          direction !== RTL,
+        decorationWidth = justified ? totalWidth - padding * 2 : width;
 
       // horizontal alignment
       context.save();
@@ -347,9 +355,7 @@ export class Text extends Shape<TextConfig> {
         const x = lineTranslateX;
         const y = translateY + lineTranslateY + yOffset;
         context.moveTo(x, y);
-        const lineWidth =
-          align === JUSTIFY && !lastLine ? totalWidth - padding * 2 : width;
-        context.lineTo(x + Math.round(lineWidth), y);
+        context.lineTo(x + Math.round(decorationWidth), y);
 
         context.lineWidth = getDecorationLineWidth(fontSize);
 
@@ -366,12 +372,10 @@ export class Text extends Shape<TextConfig> {
         direction !== RTL &&
         (letterSpacing !== 0 || align === JUSTIFY || charRenderFunc)
       ) {
-        const spacesNumber = text.split(' ').length - 1;
         const array = stringToArray(text);
         for (let li = 0; li < array.length; li++) {
           const letter = array[li];
-          // skip justify for the last line
-          if (letter === ' ' && !lastLine && align === JUSTIFY) {
+          if (letter === ' ' && justified) {
             lineTranslateX += (totalWidth - padding * 2 - width) / spacesNumber;
           }
           this._partialTextX = lineTranslateX;
@@ -434,11 +438,8 @@ export class Text extends Shape<TextConfig> {
           : 0;
         const x = lineThroughStartX;
         context.moveTo(x, translateY + lineTranslateY + yOffset);
-        const lineWidth =
-          align === JUSTIFY && !lastLine ? totalWidth - padding * 2 : width;
-
         context.lineTo(
-          x + Math.round(lineWidth),
+          x + Math.round(decorationWidth),
           translateY + lineTranslateY + yOffset
         );
         context.lineWidth = getDecorationLineWidth(fontSize);
