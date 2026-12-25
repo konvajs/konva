@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## Unreleased
+
+- Fixed `getClientRect()`, export and `cache()` cutting off the shadow of rotated, skewed, flipped or unevenly scaled shapes. The returned bounds change for such shapes. Thanks [@arnavsharma93](https://github.com/arnavsharma93)
+- Destroying a `Transformer` during a transform now fires `transformend` on its nodes too. Thanks [@inj-src](https://github.com/inj-src)
+- Fixed an error when a `Transformer` anchor is pressed by a pointer the stage does not know. Thanks [@nikigan](https://github.com/nikigan)
+
 ## 10.14.0 (2026-12-09)
 
 ### Changed
