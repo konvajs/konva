@@ -1681,9 +1681,10 @@ export class Transformer extends Group {
     if (this.getStage() && this._cursorChange) {
       this.getStage()!.content && (this.getStage()!.content.style.cursor = '');
     }
+    // end an active transform while the stage and nodes are still reachable
+    this.stopTransform();
     Group.prototype.destroy.call(this);
     this.detach();
-    this._removeEvents();
     return this;
   }
   // Transformer manages its own internal children (anchors, back shape).
