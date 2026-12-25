@@ -912,17 +912,14 @@ export class Transformer extends Group {
     if (this._transforming) {
       return;
     }
-    // the pointer that hit the anchor (a touchstart can land several fingers).
-    // A new finger can be missing from touches, so look in changedTouches too
+    // the pointer that hit the anchor (a touchstart can land several fingers);
+    // a new finger is always in changedTouches, but can be missing from touches
     const pointerId = e.pointerId ?? Util._getFirstPointerId(e.evt);
-    const stage = e.target.getStage();
-    const pos =
-      stage?._getPointerById(pointerId) ??
-      stage?._changedPointerPositions.find((p) => p.id === pointerId);
-    // without a pointer there is no offset to transform from
-    if (!pos) {
-      return;
-    }
+    const pos = e.target
+      .getStage()
+      ?._changedPointerPositions.find((p) => p.id === pointerId);
+    // an app can fire the event before the stage has seen a pointer
+    if (!pos) return;
     this._movingAnchorName = e.target.name().split(' ')[0];
 
     const attrs = this._getNodeRect();

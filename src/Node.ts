@@ -298,8 +298,6 @@ export interface KonvaEventObject<EventType, This = Node> {
 export interface GetClientRectConfig {
   // Internal: conservative painted bounds for live isolation.
   _forDrawing?: boolean;
-  // Internal: the node being exported. It is drawn without its cached ancestors.
-  _exported?: Node;
   skipTransform?: boolean;
   skipShadow?: boolean;
   skipStroke?: boolean;
@@ -2092,7 +2090,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       !config.width ||
       !config.height;
     const box = needsBox
-      ? this.getClientRect({ _exported: this })
+      ? this.getClientRect()
       : { x: 0, y: 0, width: 0, height: 0 };
     if (!isFinite(box.x + box.y + box.width + box.height)) {
       Util.error(

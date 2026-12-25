@@ -1841,8 +1841,7 @@ describe('Shape', function () {
       height: 60,
     });
 
-    // the shadow turns with the bitmap of a cached parent, but an export of
-    // the shape does not use that bitmap
+    // the shadow turns with the bitmap of a cached parent
     group.cache();
     assertAlmostDeepEqual(shape.getClientRect(), {
       x: -40,
@@ -1850,7 +1849,34 @@ describe('Shape', function () {
       width: 40,
       height: 80,
     });
-    assert.equal(pixelAt(shape, 50, 30)[3], 255);
+  });
+
+  it('cache of a group keeps the shadow of a rotated child', function () {
+    const stage = addStage();
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const group = new Konva.Group();
+    layer.add(group);
+    group.add(
+      new Konva.Rect({
+        x: 100,
+        y: 60,
+        width: 60,
+        height: 40,
+        fill: 'red',
+        rotation: 90,
+        shadowColor: 'black',
+        shadowBlur: 0,
+        shadowOffsetX: 20,
+      })
+    );
+    group.cache();
+    layer.draw();
+    // only the shadow is painted here
+    const ratio = layer.getCanvas().getPixelRatio();
+    const alpha = layer.getContext().getImageData(110 * ratio, 90 * ratio, 1, 1)
+      .data[3];
+    assert.equal(alpha, 255);
   });
 
   it('getClientRect with skew', function () {

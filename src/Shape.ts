@@ -609,15 +609,19 @@ export class Shape<
       : 0;
     let strokeWidthX = strokeWidth;
     let strokeWidthY = strokeWidth;
-    let collapsedStroke: Transform | undefined;
+    const fixedStroke =
+      !forDrawing && !!strokeWidth && !this.strokeScaleEnabled();
+    const hasShadow = !config.skipShadow && this.hasShadow();
     // Non-scaling strokes and shadows use the axes of the canvas they are drawn
     // into. A cached ancestor supplies that coordinate space until its bitmap is
-    // rebuilt. An export ignores the caches above the exported node.
-    let top: Node | null = this;
-    while (top && !top.isCached() && !top._isUnderCache) {
-      top = top === config._exported ? null : top.parent;
+    // rebuilt.
+    let top: Node | null = null;
+    if (fixedStroke || (hasShadow && !forDrawing)) {
+      top = this;
+      while (top && !top.isCached() && !top._isUnderCache) top = top.parent;
     }
-    if (!forDrawing && strokeWidth && !this.strokeScaleEnabled()) {
+    let collapsedStroke = false;
+    if (fixedStroke) {
       const [a, b, c, d] = this.getAbsoluteTransform(top).getMatrix();
       const determinant = Math.abs(a * d - b * c);
       if (determinant) {
@@ -627,7 +631,7 @@ export class Shape<
         // A collapsed path can still draw a stroke after the context resets
         // its transform. Expand in the destination space in this case.
         strokeWidthX = strokeWidthY = 0;
-        collapsedStroke = this._getCanvasTransform(top, relativeTo);
+        collapsedStroke = true;
       }
     }
 
@@ -637,49 +641,42 @@ export class Shape<
       width: fillRect.width + strokeWidthX,
       height: fillRect.height + strokeWidthY,
     };
-    if (forDrawing && this.strokeScaleEnabled()) {
+    if (forDrawing ? this.strokeScaleEnabled() : !skipTransform) {
       rect = this._transformedRect(rect, relativeTo);
     }
-    if (!forDrawing && !skipTransform) {
-      rect = this._transformedRect(rect, relativeTo);
-      if (collapsedStroke) {
-        const [a, b, c, d] = collapsedStroke.getMatrix();
-        const x = (strokeWidth * Math.hypot(a, c)) / 2;
-        const y = (strokeWidth * Math.hypot(b, d)) / 2;
-        rect.x -= x;
-        rect.y -= y;
-        rect.width += x * 2;
-        rect.height += y * 2;
-      }
-    }
-    if (!config.skipShadow && this.hasShadow()) {
-      // The shadow does not turn with the shape, so it is added after the
-      // transform, with the offset and blur of Context._applyShadow().
-      let scale = { x: 1, y: 1 };
-      let canvasTransform = new Transform();
-      if (forDrawing) {
-        scale = this.getAbsoluteScale();
-      } else if (!skipTransform) {
-        scale = this.getAbsoluteScale(top || undefined);
-        canvasTransform = this._getCanvasTransform(top, relativeTo);
-      }
-      const [a, b, c, d] = canvasTransform.getMatrix();
+    if (!collapsedStroke && !hasShadow) return rect;
+
+    // Both are added after the transform, because neither turns with the shape.
+    const [a, b, c, d] =
+      forDrawing || skipTransform
+        ? [1, 0, 0, 1]
+        : this._getCanvasTransform(top, relativeTo).getMatrix();
+    let padding = collapsedStroke ? strokeWidth / 2 : 0;
+    let dx = 0;
+    let dy = 0;
+    if (hasShadow) {
+      // the offset and blur of Context._applyShadow()
+      const scale =
+        skipTransform && !forDrawing
+          ? { x: 1, y: 1 }
+          : this.getAbsoluteScale(top || undefined);
       const x = this.shadowOffsetX() * scale.x;
       const y = this.shadowOffsetY() * scale.y;
-      const dx = a * x + c * y;
-      const dy = b * x + d * y;
-      const blur =
+      dx = a * x + c * y;
+      dy = b * x + d * y;
+      padding +=
         this.shadowBlur() *
         Math.min(Math.abs(scale.x), Math.abs(scale.y)) *
         (forDrawing ? 2 : 1);
-      const blurX = blur * Math.hypot(a, c);
-      const blurY = blur * Math.hypot(b, d);
-      rect.x += Math.min(0, dx) - blurX;
-      rect.y += Math.min(0, dy) - blurY;
-      rect.width += Math.abs(dx) + blurX * 2;
-      rect.height += Math.abs(dy) + blurY * 2;
     }
-    return rect;
+    const paddingX = padding * Math.hypot(a, c);
+    const paddingY = padding * Math.hypot(b, d);
+    return {
+      x: rect.x + Math.min(0, dx) - paddingX,
+      y: rect.y + Math.min(0, dy) - paddingY,
+      width: rect.width + Math.abs(dx) + paddingX * 2,
+      height: rect.height + Math.abs(dy) + paddingY * 2,
+    };
   }
   // From the canvas of the cached node `top`, or of the layer, to `relativeTo`.
   _getCanvasTransform(top: Node | null, relativeTo?: Node) {
@@ -687,10 +684,9 @@ export class Shape<
     const transform = top ? top.getAbsoluteTransform().copy() : new Transform();
     if (!relativeTo) return transform;
     const relativeTransform = relativeTo.getAbsoluteTransform();
-    const [a, b, c, d] = relativeTransform.getMatrix();
     // A collapsed ancestor has no inverse. Its local bounds can only
     // describe the uncollapsed drawing; world bounds are measured directly.
-    return a * d - b * c
+    return relativeTransform.isInvertible()
       ? relativeTransform.copy().invert().multiply(transform)
       : new Transform();
   }
