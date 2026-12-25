@@ -8,6 +8,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Fixed `getClientRect()`, export and `cache()` cutting off the shadow of rotated, skewed, flipped or unevenly scaled shapes. The returned bounds change for such shapes. Thanks [@arnavsharma93](https://github.com/arnavsharma93)
 - Destroying a `Transformer` during a transform now fires `transformend` on its nodes too. Thanks [@inj-src](https://github.com/inj-src)
 - Fixed an error when a `Transformer` anchor is pressed by a pointer the stage does not know. Thanks [@nikigan](https://github.com/nikigan)
+- `removeChildren()` and `destroyChildren()` keep the children that listeners add or move in during the call. All the old children are now detached before any of their `destroy` listeners run. Thanks [@sikhunit10](https://github.com/sikhunit10)
+- `stopDrag()` before a drag has started no longer fires `dragend` without a `dragstart`. Thanks [@inj-src](https://github.com/inj-src)
+- Fixed tweens of `position` and `size`, which did not move or resize the node. Thanks [@JohanesPeterV](https://github.com/JohanesPeterV)
+- `BackEaseIn` and `BackEaseOut` tweens finish and reset at the exact values. Thanks [@SwastikTripathi](https://github.com/SwastikTripathi)
+- Fixed `Path` points at very short distances, which snapped to the start of a segment. Points along curves in `Path` and `TextPath` are more accurate. Thanks [@luxiaoyu070](https://github.com/luxiaoyu070)
+- Fixed the length of quadratic `Path` curves that double back on themselves. Thanks [@Bembaby](https://github.com/Bembaby)
+- Fixed the shape of an SVG `S` or `T` path command after an arc that ends where it starts. Thanks [@farisbasha](https://github.com/farisbasha)
 
 ## 10.14.0 (2026-12-09)
 
