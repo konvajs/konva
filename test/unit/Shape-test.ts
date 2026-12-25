@@ -1787,6 +1787,72 @@ describe('Shape', function () {
     assert.equal(absRect.height, 100);
   });
 
+  it('getClientRect does not rotate the shadow offset with the node', function () {
+    var stage = addStage();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+
+    var shape = new Konva.Rect({
+      x: 100,
+      y: 60,
+      width: 60,
+      height: 40,
+      fill: 'red',
+      rotation: 90,
+      shadowColor: 'black',
+      shadowBlur: 0,
+      shadowOffsetX: 20,
+    });
+    layer.add(shape);
+    layer.draw();
+
+    assertAlmostDeepEqual(shape.getClientRect(), {
+      x: 60,
+      y: 60,
+      width: 60,
+      height: 60,
+    });
+    // (110, 90) on the stage, where only the shadow is painted
+    assert.equal(pixelAt(shape, 50, 30)[3], 255);
+
+    shape.rotation(180);
+    assertAlmostDeepEqual(shape.getClientRect(), {
+      x: 40,
+      y: 20,
+      width: 80,
+      height: 40,
+    });
+
+    // the offset is converted to the coordinates of a rotated parent
+    var group = new Konva.Group({ rotation: 90 });
+    layer.add(group);
+    shape.setAttrs({ x: 0, y: 0, rotation: 0 });
+    shape.moveTo(group);
+    assertAlmostDeepEqual(shape.getClientRect({ relativeTo: group }), {
+      x: 0,
+      y: -20,
+      width: 60,
+      height: 60,
+    });
+    assertAlmostDeepEqual(group.getClientRect(), {
+      x: -40,
+      y: 0,
+      width: 60,
+      height: 60,
+    });
+
+    // the shadow turns with the bitmap of a cached parent, but an export of
+    // the shape does not use that bitmap
+    group.cache();
+    assertAlmostDeepEqual(shape.getClientRect(), {
+      x: -40,
+      y: 0,
+      width: 40,
+      height: 80,
+    });
+    assert.equal(pixelAt(shape, 50, 30)[3], 255);
+  });
+
   it('getClientRect with skew', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
