@@ -1657,6 +1657,11 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
     return absOpacity;
   }
+  _validateParent(parent: Node) {
+    if (this === parent || this.isAncestorOf(parent)) {
+      Util.throw('A node cannot be added to itself or one of its descendants.');
+    }
+  }
   /**
    * move node to another container
    * @method
@@ -1670,6 +1675,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
   moveTo(newContainer: any) {
     // do nothing if new container is already parent
     if (this.getParent() !== newContainer) {
+      this._validateParent(newContainer);
       this._remove();
       newContainer.add(this);
     }

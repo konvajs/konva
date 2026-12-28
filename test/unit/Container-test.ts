@@ -9,6 +9,34 @@ import {
 } from './test-utils.ts';
 
 describe('Container', function () {
+  it('rejects a detached group as its own child', function () {
+    const group = new Konva.Group();
+    assert.throws(() => group.add(group), /itself or one of its descendants/);
+    assert.strictEqual(group.getParent(), null);
+    assert.strictEqual(group.getChildren().length, 0);
+  });
+
+  it('rejects cycles before detaching a group from its parent', function () {
+    const root = new Konva.Group();
+    const outer = new Konva.Group();
+    const inner = new Konva.Group();
+    root.add(outer);
+    outer.add(inner);
+
+    const message = /itself or one of its descendants/;
+    assert.throws(() => inner.add(outer), message);
+    assert.throws(() => outer.moveTo(inner), message);
+    assert.throws(() => outer.add(outer), message);
+    assert.strictEqual(outer.getParent(), root);
+    assert.strictEqual(root.getChildren()[0], outer);
+    assert.strictEqual(inner.getParent(), outer);
+    assert.strictEqual(inner.getChildren().length, 0);
+
+    root.add(inner);
+    assert.strictEqual(inner.getParent(), root);
+    assert.strictEqual(outer.getChildren().length, 0);
+  });
+
   // ======================================================
   it('clip', function () {
     var stage = addStage();
