@@ -133,6 +133,7 @@ export abstract class Container<
       child.moveTo(this);
       return this;
     }
+    child._validateParent(this);
     this._validateAdd(child);
     child.index = this.children.length;
     child.parent = this;
