@@ -11,7 +11,13 @@ import type { Shape } from './Shape.ts';
 import type { Stage } from './Stage.ts';
 import type { Tween, TweenConfig } from './Tween.ts';
 import type { GetSet, IRect, Vector2d } from './types.ts';
-import { Transform, TypedArray, Util, type AnyString } from './Util.ts';
+import {
+  getCanvasBackend,
+  Transform,
+  TypedArray,
+  Util,
+  type AnyString,
+} from './Util.ts';
 import {
   getBooleanValidator,
   getNumberValidator,
@@ -296,8 +302,10 @@ export interface KonvaEventObject<EventType, This = Node> {
 }
 
 export interface GetClientRectConfig {
-  // Internal: conservative painted bounds for live isolation.
-  _forDrawing?: boolean;
+  // Internal: live isolation can use more padding than a cache or export.
+  _forDrawing?: boolean | 'snapshot';
+  // Wider hit strokes use the same coordinates, but only affect the hit bitmap.
+  _includeHit?: (rect: IRect) => void;
   skipTransform?: boolean;
   skipShadow?: boolean;
   skipStroke?: boolean;
@@ -318,6 +326,31 @@ export type CanvasConfig = {
   pixelRatio?: number;
   imageSmoothingEnabled?: boolean;
 };
+
+type CacheConfig = CanvasConfig & {
+  drawBorder?: boolean;
+  offset?: number;
+  hitCanvasPixelRatio?: number;
+};
+
+// The origin of a new cache or export surface, in logical pixels.
+function setCanvasOrigin(
+  context: Context,
+  x: number,
+  y: number,
+  transform?: Transform
+) {
+  if (x || y) {
+    context.translate(-x, -y);
+    // NAPI can cull a tiny path entirely when a saved translation precedes
+    // a very large scale. Commit the translation on the still-empty bitmap.
+    if (getCanvasBackend() === 'napi-rs-canvas') context.clearRect(x, y, 1, 1);
+  }
+  if (transform) {
+    const [a, b, c, d, e, f] = transform.getMatrix();
+    context.transform(a, b, c, d, e, f);
+  }
+}
 
 export type ImageConfig = CanvasConfig & {
   mimeType?: string;
@@ -349,7 +382,10 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     scene: SceneCanvas;
     filter?: SceneCanvas;
     hit: HitCanvas | null;
-    hitConfig: { pixelRatio: number; width: number; height: number };
+    hitConfig: IRect & { pixelRatio: number };
+    config: CacheConfig;
+    bounds?: IRect;
+    transform?: Transform;
     x: number;
     y: number;
   } | null = null;
@@ -506,6 +542,74 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     this._requestDraw();
     return this;
   }
+  _getCacheTransform?(pixelRatio: number): Transform | undefined;
+  _getCacheBounds(conf: CacheConfig, transform?: Transform) {
+    let bounds: IRect | undefined;
+    let hitLeft = Infinity,
+      hitTop = Infinity,
+      hitRight = -Infinity,
+      hitBottom = -Infinity;
+    // A fully specified crop doesn't need a bounds traversal.
+    if (
+      conf.x === undefined ||
+      conf.y === undefined ||
+      conf.width === undefined ||
+      conf.height === undefined
+    ) {
+      const wasUnderCache = this._isUnderCache;
+      this._isUnderCache = true;
+      try {
+        bounds = this.getClientRect({
+          _forDrawing: 'snapshot',
+          relativeTo: transform ? undefined : this,
+          _includeHit(hit) {
+            if (!isFinite(hit.x + hit.y + hit.width + hit.height)) return;
+            hitLeft = Math.min(hitLeft, hit.x);
+            hitTop = Math.min(hitTop, hit.y);
+            hitRight = Math.max(hitRight, hit.x + hit.width);
+            hitBottom = Math.max(hitBottom, hit.y + hit.height);
+          },
+        });
+      } finally {
+        this._isUnderCache = wasUnderCache;
+      }
+    }
+    const rect = bounds || (conf as IRect);
+    const offset = conf.offset || 0;
+    let x = conf.x ?? Math.floor(rect.x);
+    let y = conf.y ?? Math.floor(rect.y);
+    // Round the far edge, not the size, to keep the last row and column.
+    const width = Math.ceil(conf.width ?? rect.x + rect.width - x) + offset * 2;
+    const height =
+      Math.ceil(conf.height ?? rect.y + rect.height - y) + offset * 2;
+    x -= offset;
+    y -= offset;
+    const hitConfig = {
+      x,
+      y,
+      width,
+      height,
+      pixelRatio: conf.hitCanvasPixelRatio || 1,
+    };
+    // A supplied crop applies to both bitmaps. Only extend automatic axes.
+    if (conf.width === undefined && hitLeft !== Infinity) {
+      if (conf.x === undefined)
+        hitConfig.x = Math.min(x, Math.floor(hitLeft) - offset);
+      hitConfig.width = Math.max(
+        x + width - hitConfig.x,
+        Math.ceil(hitRight + offset - hitConfig.x)
+      );
+    }
+    if (conf.height === undefined && hitTop !== Infinity) {
+      if (conf.y === undefined)
+        hitConfig.y = Math.min(y, Math.floor(hitTop) - offset);
+      hitConfig.height = Math.max(
+        y + height - hitConfig.y,
+        Math.ceil(hitBottom + offset - hitConfig.y)
+      );
+    }
+    return { x, y, width, height, bounds, hitConfig };
+  }
   /**
    *  cache node to improve drawing performance, apply filters, or create more accurate
    *  hit regions. For all basic shapes size of cache canvas will be automatically detected.
@@ -550,41 +654,20 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
    *   drawBorder: true
    * });
    */
-  cache(
-    config?: CanvasConfig & {
-      drawBorder?: boolean;
-      offset?: number;
-      hitCanvasPixelRatio?: number;
-    }
-  ) {
+  cache(config?: CacheConfig) {
     const conf = config || {};
-    let rect = {} as IRect;
-
-    // don't call getClientRect if we have all attributes
-    // it means call it only if have one undefined
-    if (
-      conf.x === undefined ||
-      conf.y === undefined ||
-      conf.width === undefined ||
+    // Explicit cache coordinates are always local to the node.
+    const transform =
+      conf.x === undefined &&
+      conf.y === undefined &&
+      conf.width === undefined &&
       conf.height === undefined
-    ) {
-      const wasUnderCache = this._isUnderCache;
-      this._isUnderCache = true;
-      rect = this.getClientRect({
-        skipTransform: true,
-        relativeTo: this.getParent() || undefined,
-      });
-      this._isUnderCache = wasUnderCache;
-    }
-    let x = conf.x === undefined ? Math.floor(rect.x) : conf.x,
-      y = conf.y === undefined ? Math.floor(rect.y) : conf.y,
-      // round the far edge, not the size, so the last row and column fit in
-      width = Math.ceil(conf.width || rect.x + rect.width - x),
-      height = Math.ceil(conf.height || rect.y + rect.height - y),
-      pixelRatio = conf.pixelRatio,
-      offset = conf.offset || 0,
-      drawBorder = conf.drawBorder || false,
-      hitCanvasPixelRatio = conf.hitCanvasPixelRatio || 1;
+        ? this._getCacheTransform?.(conf.pixelRatio || Konva.pixelRatio || 1)
+        : undefined;
+    const { x, y, width, height, bounds, hitConfig } = this._getCacheBounds(
+      conf,
+      transform
+    );
 
     if (width <= 0 || height <= 0 || !isFinite(x + y + width + height)) {
       Util.error(
@@ -593,14 +676,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       return this;
     }
 
-    width += offset * 2;
-    height += offset * 2;
-
-    x -= offset;
-    y -= offset;
-
     const cachedSceneCanvas = new SceneCanvas({
-        pixelRatio: pixelRatio,
+        pixelRatio: conf.pixelRatio,
         width: width,
         height: height,
       }),
@@ -616,7 +693,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
 
     sceneContext.save();
-    sceneContext.translate(-x, -y);
+    setCanvasOrigin(sceneContext, x, y, transform);
 
     // extra flag to skip on getAbsolute opacity calc
     this._isUnderCache = true;
@@ -637,7 +714,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
 
     // this will draw a red border around the cached box for
     // debugging purposes
-    if (drawBorder) {
+    if (conf.drawBorder) {
       sceneContext.save();
       sceneContext.beginPath();
       sceneContext.rect(0, 0, width, height);
@@ -652,11 +729,10 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       scene: cachedSceneCanvas,
       // the hit canvas is built on demand (see _getCachedHitCanvas)
       hit: null,
-      hitConfig: {
-        pixelRatio: hitCanvasPixelRatio,
-        width: width,
-        height: height,
-      },
+      hitConfig,
+      config: { ...conf },
+      bounds,
+      transform,
       x: x,
       y: y,
     };
@@ -688,7 +764,12 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     hitCanvas.isCache = true;
     const hitContext = hitCanvas.getContext();
     hitContext.save();
-    hitContext.translate(-cache.x, -cache.y);
+    setCanvasOrigin(
+      hitContext,
+      cache.hitConfig.x,
+      cache.hitConfig.y,
+      cache.transform
+    );
     this.drawHit(hitCanvas, this);
     hitContext.restore();
     cache.hit = hitCanvas;
@@ -754,21 +835,43 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     const cache =
       config._forDrawing && !this._isUnderCache && this._getCanvasCache();
     if (!cache) return;
-    const rect = {
-      x: cache.x,
-      y: cache.y,
-      width: cache.scene.width / cache.scene.pixelRatio,
-      height: cache.scene.height / cache.scene.pixelRatio,
-    };
-    return config.skipTransform
-      ? rect
-      : this._transformedRect(rect, config.relativeTo);
+    const transform = this._getCacheReplayTransform(config.relativeTo);
+    if (
+      cache.hitConfig.width > cache.scene._logicalWidth ||
+      cache.hitConfig.height > cache.scene._logicalHeight
+    ) {
+      config._includeHit?.(transform._getTransformedRect(cache.hitConfig));
+    }
+    // Crop, offset and pixel ratio control storage, not the dimensions of
+    // a subsequent export. A fully explicit cache didn't measure the path.
+    const rect =
+      config._forDrawing === 'snapshot'
+        ? cache.bounds
+        : {
+            x: cache.x,
+            y: cache.y,
+            width: cache.scene.width / cache.scene.pixelRatio,
+            height: cache.scene.height / cache.scene.pixelRatio,
+          };
+    if (!rect) return;
+    return config.skipTransform ? rect : transform._getTransformedRect(rect);
   }
   _transformedRect(rect: IRect, top?: Node | null) {
     return this.getAbsoluteTransform(top)._getTransformedRect(rect);
   }
+  _getCacheReplayTransform(top?: Node) {
+    const current = this.getAbsoluteTransform(top);
+    const baked = this._canvasCache?.transform;
+    if (!baked) return current;
+    // Avoid rounding a near-identity transform out by a whole pixel.
+    const [a, b, c, d, x, y] = current.getMatrix();
+    const [aa, bb, cc, dd, xx, yy] = baked.getMatrix();
+    if (a === aa && b === bb && c === cc && d === dd)
+      return new Transform().translate(x - xx, y - yy);
+    return current.copy().multiply(baked.copy().invert());
+  }
   _drawCachedCanvas(context: Context, top?: Node, hitCanvas?: HitCanvas) {
-    const m = this.getAbsoluteTransform(top).getMatrix();
+    const m = this._getCacheReplayTransform(top).getMatrix();
     const canvasCache = this._getCanvasCache()!;
     context.save();
     try {
@@ -777,7 +880,8 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
         context._applyOpacity(this);
         context._applyGlobalCompositeOperation(this);
       }
-      context.translate(canvasCache.x, canvasCache.y);
+      const origin = hitCanvas ? canvasCache.hitConfig : canvasCache;
+      context.translate(origin.x, origin.y);
       const canvas = hitCanvas ?? this._getCachedSceneCanvas();
       context.drawImage(
         canvas._canvas,
@@ -2090,7 +2194,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
       !config.width ||
       !config.height;
     const box = needsBox
-      ? this.getClientRect()
+      ? this.getClientRect({ _forDrawing: 'snapshot' })
       : { x: 0, y: 0, width: 0, height: 0 };
     if (!isFinite(box.x + box.y + box.width + box.height)) {
       Util.error(
@@ -2120,9 +2224,7 @@ export abstract class Node<Config extends NodeConfig = NodeConfig> {
     }
     context.save();
 
-    if (x || y) {
-      context.translate(-1 * x, -1 * y);
-    }
+    setCanvasOrigin(context, x, y);
 
     this.drawScene(canvas);
     context.restore();
@@ -2978,6 +3080,9 @@ Node.prototype.on('listeningChange.konva', function () {
     if (cache?.hit) {
       Util.releaseCanvas(cache.hit._canvas);
       cache.hit = null;
+    }
+    if (cache) {
+      cache.hitConfig = parent._getCacheBounds(cache.config).hitConfig;
     }
   }
 });

@@ -1,11 +1,12 @@
 import { Factory } from '../Factory.ts';
 import type { LineConfig } from './Line.ts';
 import { Line } from './Line.ts';
-import type { GetSet } from '../types.ts';
+import type { GetSet, Vector2d } from '../types.ts';
 import { getNumberValidator } from '../Validators.ts';
 import { _registerNode } from '../Global.ts';
 import { Path } from './Path.ts';
 import type { Context } from '../Context.ts';
+import type { StrokePath } from '../StrokeBounds.ts';
 
 export interface ArrowConfig extends LineConfig {
   tension?: number;
@@ -45,7 +46,7 @@ export class Arrow extends Line<ArrowConfig> {
     // Arrowheads have joins even when the shaft is a single straight line.
     return super._getStrokePadding(
       this.pointerAtBeginning() || this.pointerAtEnding()
-        ? this.miterLimit() || 10
+        ? this._getMiterLimit()
         : undefined
     );
   }
@@ -153,14 +154,21 @@ export class Arrow extends Line<ArrowConfig> {
     }
   }
 
-  getSelfRect() {
-    const lineRect = super.getSelfRect();
+  _strokePath(path: StrokePath) {
+    super._strokePath(path);
+    this._eachPointer((tip, a, b) => {
+      path.moveTo(tip.x, tip.y);
+      path.lineTo(a.x, a.y);
+      path.lineTo(b.x, b.y);
+      path.closePath();
+    });
+  }
+
+  private _eachPointer(
+    visit: (tip: Vector2d, a: Vector2d, b: Vector2d) => void
+  ) {
     const points = this.points();
-    if (points.length < 4) return lineRect;
-    let minX = lineRect.x,
-      minY = lineRect.y;
-    let maxX = minX + lineRect.width,
-      maxY = minY + lineRect.height;
+    if (points.length < 4) return;
     for (const beginning of [false, true]) {
       if (!(beginning ? this.pointerAtBeginning() : this.pointerAtEnding()))
         continue;
@@ -168,15 +176,27 @@ export class Arrow extends Line<ArrowConfig> {
       const angle = this._getPointerAngle(beginning);
       const cos = Math.cos(angle),
         sin = Math.sin(angle);
-      const x = points[index] - this.pointerLength() * cos;
-      const y = points[index + 1] - this.pointerLength() * sin;
-      const dx = Math.abs((this.pointerWidth() * sin) / 2);
-      const dy = Math.abs((this.pointerWidth() * cos) / 2);
-      minX = Math.min(minX, x - dx);
-      minY = Math.min(minY, y - dy);
-      maxX = Math.max(maxX, x + dx);
-      maxY = Math.max(maxY, y + dy);
+      const tip = { x: points[index], y: points[index + 1] };
+      const x = tip.x - this.pointerLength() * cos;
+      const y = tip.y - this.pointerLength() * sin;
+      const dx = (this.pointerWidth() * sin) / 2;
+      const dy = (this.pointerWidth() * cos) / 2;
+      visit(tip, { x: x - dx, y: y + dy }, { x: x + dx, y: y - dy });
     }
+  }
+
+  getSelfRect() {
+    const lineRect = super.getSelfRect();
+    let minX = lineRect.x,
+      minY = lineRect.y;
+    let maxX = minX + lineRect.width,
+      maxY = minY + lineRect.height;
+    this._eachPointer((_tip, a, b) => {
+      minX = Math.min(minX, a.x, b.x);
+      minY = Math.min(minY, a.y, b.y);
+      maxX = Math.max(maxX, a.x, b.x);
+      maxY = Math.max(maxY, a.y, b.y);
+    });
     return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
   }
 

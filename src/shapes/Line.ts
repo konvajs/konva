@@ -10,6 +10,7 @@ import { Util } from '../Util.ts';
 import { getNumberArrayValidator, getNumberValidator } from '../Validators.ts';
 
 import type { Context } from '../Context.ts';
+import type { StrokePath } from '../StrokeBounds.ts';
 import type { GetSet } from '../types.ts';
 
 function getControlPoints(
@@ -233,6 +234,19 @@ export class Line<
     return super._getStrokePadding(miterLimit);
   }
   _sceneFunc(context: Context) {
+    if (!this.points().length) return;
+    context.beginPath();
+    this._linePath(context);
+    if (this.closed()) {
+      context.fillStrokeShape(this);
+    } else {
+      context.strokeShape(this);
+    }
+  }
+  _strokePath(path: StrokePath) {
+    this._linePath(path);
+  }
+  _linePath(context: StrokePath) {
     const points = this.points(),
       length = points.length,
       closed = this.closed(),
@@ -243,7 +257,6 @@ export class Line<
     }
     let n = 0;
 
-    context.beginPath();
     context.moveTo(points[0], points[1]);
 
     // tension
@@ -277,10 +290,6 @@ export class Line<
     // closed e.g. polygons and blobs
     if (closed) {
       context.closePath();
-      context.fillStrokeShape(this);
-    } else {
-      // open e.g. lines and splines
-      context.strokeShape(this);
     }
   }
   getTensionPoints() {

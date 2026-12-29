@@ -444,9 +444,16 @@ export abstract class Container<
         return;
       }
 
+      // A fully cropped cache has the same fixed extent for both bitmaps.
+      // Its live path may have a much wider hit stroke than the stored one.
+      const cache = config._includeHit && child._getCanvasCache();
       const rect = child.getClientRect({
         relativeTo: measureTransformed ? relativeTo : this,
         _forDrawing: config._forDrawing,
+        _includeHit:
+          config._includeHit && child.listening() && (!cache || cache.bounds)
+            ? config._includeHit
+            : undefined,
         skipShadow: config.skipShadow,
         skipStroke: config.skipStroke,
       });

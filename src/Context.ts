@@ -321,9 +321,13 @@ export class Context {
     }
   }
   _applyMiterLimit(shape: Shape) {
-    const miterLimit = shape.attrs.miterLimit;
-    if (miterLimit != null) {
-      this.setAttr('miterLimit', miterLimit);
+    if (shape.attrs.miterLimit != null) {
+      // Native canvases can store the limit as a float. An overflow to
+      // Infinity can suppress even a straight stroke.
+      this.setAttr(
+        'miterLimit',
+        Math.min(shape._getMiterLimit(), Number.MAX_SAFE_INTEGER)
+      );
     }
   }
 
@@ -917,7 +921,7 @@ export class SceneContext extends Context {
       this.setAttr('lineDashOffset', shape.dashOffset());
     }
 
-    this.setAttr('lineWidth', shape.strokeWidth());
+    this.setAttr('lineWidth', Number(shape.strokeWidth()));
 
     const shadowColor = this.shadowColor;
     const shadowForStrokeEnabled = shape.getShadowForStrokeEnabled();
@@ -995,7 +999,7 @@ export class HitContext extends Context {
     const strokeWidth =
       hitStrokeWidth === 'auto' ? shape.strokeWidth() : hitStrokeWidth;
 
-    this.setAttr('lineWidth', strokeWidth);
+    this.setAttr('lineWidth', Number(strokeWidth));
     this.setAttr('strokeStyle', shape.colorKey);
     shape._strokeFuncHit(this);
     if (!strokeScaleEnabled) {

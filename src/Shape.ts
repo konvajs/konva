@@ -1,6 +1,7 @@
 import { Konva } from './Global.ts';
 import { Transform, Util, getDummyContext } from './Util.ts';
 import { Factory } from './Factory.ts';
+import { StrokeBounds } from './StrokeBounds.ts';
 import type { GetClientRectConfig, NodeConfig } from './Node.ts';
 import { Node } from './Node.ts';
 import {
@@ -109,6 +110,20 @@ const linearGradient = 'linearGradient';
 const radialGradient = 'radialGradient';
 
 export const shapes: { [key: string]: Shape } = {};
+
+function strokeSize(value: number | string) {
+  const width = Number(value);
+  return Number.isFinite(width) && width > 0 ? width : 0;
+}
+
+function padStroke(rect: IRect, width: number, height = width) {
+  return {
+    x: rect.x - width / 2,
+    y: rect.y - height / 2,
+    width: rect.width + width,
+    height: rect.height + height,
+  };
+}
 
 function fillPath(this: Node, context) {
   const fillRule = this.attrs.fillRule;
@@ -452,7 +467,7 @@ export class Shape<
     return (
       this.strokeEnabled() &&
       !!(
-        this.strokeWidth() &&
+        strokeSize(this.strokeWidth()) &&
         (this.stroke() || this.strokeLinearGradientColorStops())
       )
     );
@@ -467,7 +482,7 @@ export class Shape<
 
     // we should enable hit stroke if stroke is enabled
     // and we have some value from width
-    return this.strokeEnabled() && !!width;
+    return this.strokeEnabled() && strokeSize(width) > 0;
   }
   /**
    * determines if point is in the shape, regardless if other shapes are on top of it.  Note: because
@@ -582,6 +597,36 @@ export class Shape<
   _getSelfRectForDrawing() {
     return this.getSelfRect();
   }
+  _strokePath?(path: StrokeBounds, selfRect: IRect): void;
+  _getCacheTransform(pixelRatio: number) {
+    if (
+      !this._strokePath ||
+      this.attrs.sceneFunc ||
+      !(this.hasStroke() || this.hasHitStroke())
+    ) {
+      return;
+    }
+    const scaling = this.strokeScaleEnabled();
+    if (scaling) {
+      // A path smaller than one cache pixel can vanish before a large
+      // magnification. Measure and paint it at the destination scale.
+      if (strokeSize(this.strokeWidth()) * pixelRatio >= 1) return;
+      const { width, height } = this.getSelfRect();
+      if (Math.max(Math.abs(width), Math.abs(height)) * pixelRatio >= 1) return;
+    }
+    // A non-uniform scale or skew changes the angle at a join. Stroke the
+    // transformed path just as the live canvas does, before freezing it.
+    const transform = this.getAbsoluteTransform();
+    const [a, b, c, d] = transform.getMatrix();
+    if (
+      transform.isInvertible() &&
+      (scaling
+        ? Math.max(Math.hypot(a, b), Math.hypot(c, d)) > 1
+        : a * a + b * b !== c * c + d * d || a * c + b * d !== 0)
+    ) {
+      return transform.copy();
+    }
+  }
   getClientRect(config: ShapeGetClientRectConfig = {}) {
     const cachedRect = this._getCachedSceneRect(config);
     if (cachedRect) return cachedRect;
@@ -589,13 +634,21 @@ export class Shape<
     const relativeTo = config.relativeTo;
 
     const forDrawing = config._forDrawing;
+    const isolation = forDrawing === true;
     // Painted bounds are measured in the canvas that draws the shape
     // (relativeTo): non-scaling strokes and shadows use that canvas's axes.
-    let fillRect = forDrawing
+    const selfRect = isolation
       ? this._getSelfRectForDrawing()
       : this.getSelfRect();
-    if (forDrawing && !this.strokeScaleEnabled()) {
-      fillRect = this._transformedRect(fillRect, relativeTo);
+    // When stroke() resets the transform, even the angle at a join is in
+    // destination space. Transform both the fill box and path before padding.
+    const strokeTransform =
+      forDrawing && !this.strokeScaleEnabled()
+        ? this.getAbsoluteTransform(relativeTo)
+        : undefined;
+    let fillRect = selfRect;
+    if (strokeTransform) {
+      fillRect = strokeTransform._getTransformedRect(selfRect);
     } else if (fillRect.width < 0 || fillRect.height < 0) {
       // The identity transform normalizes negative sizes.
       fillRect = new Transform()._getTransformedRect(fillRect);
@@ -603,9 +656,9 @@ export class Shape<
 
     const applyStroke = !config.skipStroke && this.hasStroke();
     const strokeWidth = applyStroke
-      ? forDrawing
+      ? isolation
         ? this._getStrokePadding() * 2
-        : this.strokeWidth()
+        : strokeSize(this.strokeWidth())
       : 0;
     let strokeWidthX = strokeWidth;
     let strokeWidthY = strokeWidth;
@@ -622,7 +675,9 @@ export class Shape<
     }
     let collapsedStroke = false;
     if (fixedStroke) {
-      const [a, b, c, d] = this.getAbsoluteTransform(top).getMatrix();
+      const transform =
+        this._getCanvasCache()?.transform || this.getAbsoluteTransform(top);
+      const [a, b, c, d] = transform.getMatrix();
       const determinant = Math.abs(a * d - b * c);
       if (determinant) {
         strokeWidthX *= Math.hypot(c, d) / determinant;
@@ -635,12 +690,26 @@ export class Shape<
       }
     }
 
-    let rect = {
-      x: fillRect.x - strokeWidthX / 2,
-      y: fillRect.y - strokeWidthY / 2,
-      width: fillRect.width + strokeWidthX,
-      height: fillRect.height + strokeWidthY,
-    };
+    let rect = padStroke(fillRect, strokeWidthX, strokeWidthY);
+    let extendedStroke = false;
+    if (forDrawing === 'snapshot' && applyStroke) {
+      extendedStroke = this._extendStroke(
+        rect,
+        selfRect,
+        strokeWidth,
+        strokeTransform
+      );
+    }
+    if (config._includeHit && this.strokeEnabled()) {
+      const width = strokeSize(this.hitStrokeWidth());
+      if (width > strokeWidth) {
+        const hit = padStroke(fillRect, width);
+        this._extendStroke(hit, selfRect, width, strokeTransform, true);
+        config._includeHit(
+          strokeTransform ? hit : this._transformedRect(hit, relativeTo)
+        );
+      }
+    }
     if (forDrawing ? this.strokeScaleEnabled() : !skipTransform) {
       rect = this._transformedRect(rect, relativeTo);
     }
@@ -664,10 +733,12 @@ export class Shape<
       const y = this.shadowOffsetY() * scale.y;
       dx = a * x + c * y;
       dy = b * x + d * y;
+      // Keep ordinary snapshot sizes, but allow the blur of a protruding
+      // tip to fade out as it does on the live isolation surface.
       padding +=
         this.shadowBlur() *
         Math.min(Math.abs(scale.x), Math.abs(scale.y)) *
-        (forDrawing ? 2 : 1);
+        (isolation || extendedStroke ? 2 : 1);
     }
     const paddingX = padding * Math.hypot(a, c);
     const paddingY = padding * Math.hypot(b, d);
@@ -690,11 +761,43 @@ export class Shape<
       ? relativeTransform.copy().invert().multiply(transform)
       : new Transform();
   }
-  _getStrokePadding(miterLimit = this.miterLimit() || 10) {
+  private _extendStroke(
+    rect: IRect,
+    selfRect: IRect,
+    width: number,
+    transform?: Transform,
+    hit = false
+  ) {
+    // Only measure paths we know. Custom drawing declares its own bounds
+    // via getSelfRect/selfRectFunc, just as it does for a fill.
+    if (
+      !this._strokePath ||
+      this.attrs.sceneFunc ||
+      (hit && this.attrs.hitFunc)
+    )
+      return false;
+    const limit =
+      (this.lineJoin() || 'miter') === 'miter' ? this._getMiterLimit() : 0;
+    const square = this.lineCap() === 'square';
+    if (limit <= 1 && !square) return false;
+    // A square dash cap can occur anywhere on the scene path.
+    if (square && !hit && this.dashEnabled() && this.dash()?.length) {
+      Object.assign(rect, padStroke(rect, width * (Math.SQRT2 - 1)));
+    }
+    const bounds = new StrokeBounds(rect, width / 2, limit, square, transform);
+    this._strokePath(bounds, selfRect);
+    bounds.finish();
+    return bounds.extended;
+  }
+  _getMiterLimit() {
+    const limit = Number(this.miterLimit());
+    return limit > 0 && Number.isFinite(limit) ? limit : 10;
+  }
+  _getStrokePadding(miterLimit = this._getMiterLimit()) {
     // Custom paths can have sharper joins than the built-in geometry.
-    if (this.attrs.sceneFunc) miterLimit = this.miterLimit() || 10;
+    if (this.attrs.sceneFunc) miterLimit = this._getMiterLimit();
     return (
-      (Math.abs(this.strokeWidth()) / 2) *
+      (strokeSize(this.strokeWidth()) / 2) *
       Math.max(
         this.lineCap() === 'square' ? Math.SQRT2 : 1,
         (this.lineJoin() || 'miter') === 'miter' ? miterLimit : 1
@@ -856,20 +959,22 @@ export class Shape<
    * shape.drawHitFromCache();
    */
   drawHitFromCache(alphaThreshold = 0) {
-    const sceneCanvas = this._getCachedSceneCanvas(),
+    const cache = this._getCanvasCache()!,
+      sceneCanvas = this._getCachedSceneCanvas(),
       hitCanvas = this._getCachedHitCanvas()!,
       hitContext = hitCanvas.getContext(),
       hitWidth = hitCanvas.getWidth(),
       hitHeight = hitCanvas.getHeight();
 
     hitContext.clear();
-    // the hit context is scaled by its pixel ratio, so it draws logical units
+    // A wider hit stroke can give the hit bitmap a different origin. Keep
+    // the scene in its original logical coordinates.
     hitContext.drawImage(
       sceneCanvas._canvas,
-      0,
-      0,
-      hitWidth / hitCanvas.pixelRatio,
-      hitHeight / hitCanvas.pixelRatio
+      cache.x - cache.hitConfig.x,
+      cache.y - cache.hitConfig.y,
+      sceneCanvas.width / sceneCanvas.pixelRatio,
+      sceneCanvas.height / sceneCanvas.pixelRatio
     );
 
     try {

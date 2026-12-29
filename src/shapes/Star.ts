@@ -1,5 +1,6 @@
 import { Factory } from '../Factory.ts';
 import type { Context } from '../Context.ts';
+import type { StrokePath } from '../StrokeBounds.ts';
 import type { ShapeConfig } from '../Shape.ts';
 import { Shape } from '../Shape.ts';
 import { getNumberValidator } from '../Validators.ts';
@@ -38,11 +39,15 @@ export interface StarConfig extends ShapeConfig {
  */
 export class Star extends Shape<StarConfig> {
   _sceneFunc(context: Context) {
+    context.beginPath();
+    this._strokePath(context);
+    context.fillStrokeShape(this);
+  }
+  _strokePath(context: StrokePath) {
     const innerRadius = this.innerRadius(),
       outerRadius = this.outerRadius(),
       numPoints = this.numPoints();
 
-    context.beginPath();
     context.moveTo(0, 0 - outerRadius);
 
     for (let n = 1; n < numPoints * 2; n++) {
@@ -52,8 +57,6 @@ export class Star extends Shape<StarConfig> {
       context.lineTo(x, y);
     }
     context.closePath();
-
-    context.fillStrokeShape(this);
   }
   getSelfRect() {
     const radius = Math.max(

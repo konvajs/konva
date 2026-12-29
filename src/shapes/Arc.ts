@@ -6,6 +6,7 @@ import type { GetSet } from '../types.ts';
 import { getNumberValidator, getBooleanValidator } from '../Validators.ts';
 import { _registerNode } from '../Global.ts';
 import type { Context } from '../Context.ts';
+import type { StrokePath } from '../StrokeBounds.ts';
 
 export interface ArcConfig extends ShapeConfig {
   angle: number;
@@ -40,14 +41,17 @@ export interface ArcConfig extends ShapeConfig {
  */
 export class Arc extends Shape<ArcConfig> {
   _sceneFunc(context: Context) {
+    context.beginPath();
+    this._strokePath(context);
+    context.fillStrokeShape(this);
+  }
+  _strokePath(context: StrokePath) {
     const angle = Konva.getAngle(this.angle()),
       clockwise = this.clockwise();
 
-    context.beginPath();
     context.arc(0, 0, Math.abs(this.outerRadius()), 0, angle, clockwise);
     context.arc(0, 0, Math.abs(this.innerRadius()), angle, 0, !clockwise);
     context.closePath();
-    context.fillStrokeShape(this);
   }
   getWidth() {
     return Math.abs(this.outerRadius()) * 2;

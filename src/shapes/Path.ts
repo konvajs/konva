@@ -3,6 +3,8 @@ import { _registerNode } from '../Global.ts';
 import type { ShapeConfig } from '../Shape.ts';
 import { Shape } from '../Shape.ts';
 import { Util } from '../Util.ts';
+import type { Context } from '../Context.ts';
+import { StrokeBounds, type StrokePath } from '../StrokeBounds.ts';
 
 import {
   getCubicArcLength,
@@ -69,11 +71,18 @@ export class Path extends Shape<PathConfig> {
     this.pathLength = Path.getPathLength(this.dataArray);
   }
 
-  _sceneFunc(context) {
+  _sceneFunc(context: Context) {
+    context.beginPath();
+    const isClosed = this._strokePath(context);
+    if (!isClosed && !this.hasFill()) {
+      context.strokeShape(this);
+    } else {
+      context.fillStrokeShape(this);
+    }
+  }
+  _strokePath(context: StrokePath) {
     const ca = this.dataArray;
 
-    // context position
-    context.beginPath();
     let isClosed = false;
     for (let n = 0; n < ca.length; n++) {
       const c = ca[n].command;
@@ -91,8 +100,8 @@ export class Path extends Shape<PathConfig> {
         case 'Q':
           context.quadraticCurveTo(p[0], p[1], p[2], p[3]);
           break;
-        case 'A':
-          context.ellipse(
+        case 'A': {
+          const ellipse = [
             p[0],
             p[1],
             p[2],
@@ -100,9 +109,15 @@ export class Path extends Shape<PathConfig> {
             p[6],
             p[4],
             p[4] + p[5],
-            !p[7]
-          );
+            !p[7],
+          ] as const;
+          if (context instanceof StrokeBounds) {
+            context.ellipse(...ellipse, ca[n].start, ca[n + 1]?.start);
+          } else {
+            context.ellipse(...ellipse);
+          }
           break;
+        }
         case 'z':
           isClosed = true;
           context.closePath();
@@ -110,11 +125,7 @@ export class Path extends Shape<PathConfig> {
       }
     }
 
-    if (!isClosed && !this.hasFill()) {
-      context.strokeShape(this);
-    } else {
-      context.fillStrokeShape(this);
-    }
+    return isClosed;
   }
   getWidth() {
     return this.getSelfRect().width;

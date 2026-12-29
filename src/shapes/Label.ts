@@ -5,6 +5,7 @@ import { Shape } from '../Shape.ts';
 import { Group } from '../Group.ts';
 import type { Node } from '../Node.ts';
 import type { Context } from '../Context.ts';
+import type { StrokePath } from '../StrokeBounds.ts';
 import type { ContainerConfig } from '../Container.ts';
 import {
   getNumberOrArrayOfNumbersValidator,
@@ -169,6 +170,11 @@ export interface TagConfig extends ShapeConfig {
  */
 export class Tag extends Shape<TagConfig> {
   _sceneFunc(context: Context) {
+    context.beginPath();
+    this._strokePath(context);
+    context.fillStrokeShape(this);
+  }
+  _strokePath(context: StrokePath) {
     const width = this.width(),
       height = this.height(),
       pointerDirection = this.pointerDirection(),
@@ -182,7 +188,6 @@ export class Tag extends Shape<TagConfig> {
       height
     );
 
-    context.beginPath();
     context.moveTo(topLeft, 0);
 
     if (pointerDirection === UP) {
@@ -243,7 +248,6 @@ export class Tag extends Shape<TagConfig> {
     context.arc(topLeft, topLeft, topLeft, Math.PI, (Math.PI * 3) / 2, false);
 
     context.closePath();
-    context.fillStrokeShape(this);
   }
   getSelfRect() {
     const pointerWidth = this.pointerWidth(),

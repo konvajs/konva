@@ -10,6 +10,7 @@ import {
 
 import type { GetSet, IRect } from '../types.ts';
 import type { Context } from '../Context.ts';
+import type { StrokeBounds } from '../StrokeBounds.ts';
 
 export interface ImageConfig extends ShapeConfig {
   image: CanvasImageSource | undefined;
@@ -90,6 +91,9 @@ export class Image extends Shape<ImageConfig> {
       return true;
     }
     return super._useBufferCanvas(true, opacity);
+  }
+  _strokePath(path: StrokeBounds, selfRect: IRect) {
+    path.rectangle(selfRect, this.cornerRadius());
   }
   _getStrokePadding() {
     return super._getStrokePadding(this.strokeScaleEnabled() ? 1 : undefined);

@@ -1,12 +1,13 @@
 import { Factory } from '../Factory.ts';
 import type { Context } from '../Context.ts';
+import type { StrokeBounds } from '../StrokeBounds.ts';
 import type { ShapeConfig } from '../Shape.ts';
 import { Shape } from '../Shape.ts';
 import { Animation } from '../Animation.ts';
 import { getNumberValidator } from '../Validators.ts';
 import { _registerNode } from '../Global.ts';
 
-import type { GetSet } from '../types.ts';
+import type { GetSet, IRect } from '../types.ts';
 
 export interface SpriteConfig extends ShapeConfig {
   animation: string;
@@ -112,6 +113,9 @@ export class Sprite extends Shape<SpriteConfig> {
       offsetX: offset[index * 2] || 0,
       offsetY: offset[index * 2 + 1] || 0,
     };
+  }
+  _strokePath(path: StrokeBounds, selfRect: IRect) {
+    path.rectangle(selfRect);
   }
   _getStrokePadding() {
     return super._getStrokePadding(this.strokeScaleEnabled() ? 1 : undefined);

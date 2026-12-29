@@ -1,5 +1,6 @@
 import { Factory } from '../Factory.ts';
 import type { Context } from '../Context.ts';
+import type { StrokePath } from '../StrokeBounds.ts';
 import type { ShapeConfig } from '../Shape.ts';
 import { Shape } from '../Shape.ts';
 import { Konva } from '../Global.ts';
@@ -39,6 +40,10 @@ export interface WedgeConfig extends ShapeConfig {
 export class Wedge extends Shape<WedgeConfig> {
   _sceneFunc(context: Context) {
     context.beginPath();
+    this._strokePath(context);
+    context.fillStrokeShape(this);
+  }
+  _strokePath(context: StrokePath) {
     context.arc(
       0,
       0,
@@ -49,7 +54,6 @@ export class Wedge extends Shape<WedgeConfig> {
     );
     context.lineTo(0, 0);
     context.closePath();
-    context.fillStrokeShape(this);
   }
   getWidth() {
     return Math.abs(this.radius()) * 2;

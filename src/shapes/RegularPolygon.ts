@@ -8,6 +8,7 @@ import {
 } from '../Validators.ts';
 import { _registerNode } from '../Global.ts';
 import type { Context } from '../Context.ts';
+import type { StrokeBounds } from '../StrokeBounds.ts';
 import { Util } from '../Util.ts';
 
 export interface RegularPolygonConfig extends ShapeConfig {
@@ -38,6 +39,9 @@ export interface RegularPolygonConfig extends ShapeConfig {
  * });
  */
 export class RegularPolygon extends Shape<RegularPolygonConfig> {
+  _strokePath(path: StrokeBounds) {
+    path.polygon(this._getPoints(), this.cornerRadius());
+  }
   _sceneFunc(context: Context) {
     const points = this._getPoints(),
       radius = this.radius(),
