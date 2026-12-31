@@ -98,10 +98,10 @@ export class RegularPolygon extends Shape<RegularPolygonConfig> {
     };
   }
   getWidth() {
-    return this.radius() * 2;
+    return Math.abs(this.radius()) * 2;
   }
   getHeight() {
-    return this.radius() * 2;
+    return Math.abs(this.radius()) * 2;
   }
   setWidth(width: number) {
     this.radius(width / 2);

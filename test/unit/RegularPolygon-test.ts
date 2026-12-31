@@ -150,6 +150,12 @@ describe('RegularPolygon', function () {
     assert.equal(poly.getHeight(), 140);
   });
 
+  it('negative radius still reports a positive size', function () {
+    var poly = new Konva.RegularPolygon({ sides: 5, radius: -50 });
+    assert.equal(poly.getWidth(), 100);
+    assert.equal(poly.getHeight(), 100);
+  });
+
   it('polygon cache', function () {
     var stage = addStage();
     var layer = new Konva.Layer();
