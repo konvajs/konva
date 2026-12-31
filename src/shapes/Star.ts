@@ -63,10 +63,10 @@ export class Star extends Shape<StarConfig> {
     return { x: -radius, y: -radius, width: radius * 2, height: radius * 2 };
   }
   getWidth() {
-    return this.outerRadius() * 2;
+    return Math.abs(this.outerRadius()) * 2;
   }
   getHeight() {
-    return this.outerRadius() * 2;
+    return Math.abs(this.outerRadius()) * 2;
   }
   setWidth(width: number) {
     this.outerRadius(width / 2);

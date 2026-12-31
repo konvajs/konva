@@ -115,6 +115,16 @@ describe('Star', function () {
     assert.equal(star.getHeight(), 140);
   });
 
+  it('negative outerRadius still reports a positive size', function () {
+    var star = new Konva.Star({
+      numPoints: 5,
+      innerRadius: 30,
+      outerRadius: -50,
+    });
+    assert.equal(star.getWidth(), 100);
+    assert.equal(star.getHeight(), 100);
+  });
+
   // ======================================================
   it('star cache', function () {
     var stage = addStage();
